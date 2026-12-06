@@ -81,6 +81,14 @@ Receipts ship with every accept since v0.7.0: the committed sha, the gate
 command, its exit code, and the clean-checkout reproduction verdict —
 facts a third party re-derives, never assessments.
 
+## Delegate a browser prototype
+
+Choose a coordinator in **Roster → Common** (global or project). In **New project**, enter the brief and choose **Delegate a browser prototype to the coordinator**. For an existing project, use **Now → Delegate a browser prototype**.
+
+The coordinator picks a playable slice and an interaction to check, assigns the work to a seated implementer, and can simplify or reassign a failed attempt. It may implement a slice itself. Sessions share the project's model budget across replies. Each iteration uses up to four decisions and the configured wall-clock limit, capped at one hour. Include priorities and preferences in the brief. Project memory and feedback carry into the next iteration.
+
+This first delivery path produces one self-contained HTML file. The engine's Python needs Playwright and its Chromium browser (`python3 -m pip install playwright` and `python3 -m playwright install chromium`). Chromium runs with its sandbox enabled. The verifier opens a fresh offline browser context per check, clicks a control or presses a key, and checks the resulting visible state. Every saved revision passes all retained interactions. The run view lets you play or download that revision and send feedback. Prototype sessions keep their artifacts in the run record and leave project source and publication to the existing development workflow.
+
 ## Status
 
 v0.7.0 plus the phase-3 work now on main: every build and test run

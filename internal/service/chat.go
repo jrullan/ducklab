@@ -137,6 +137,18 @@ func (s *Service) ChatStart(ctx context.Context, projectID string, req ChatStart
 	if strings.TrimSpace(req.Message) == "" {
 		return nil, fmt.Errorf("a chat starts with a question")
 	}
+	var team map[string]string
+	if req.AboutKind == "coordinator" {
+		var err error
+		team, err = s.prototypeTeam(projectID)
+		if err != nil {
+			return nil, err
+		}
+		req.Duckling = team["coordinator"]
+		if len(req.Images) > 0 || req.AboutID != "" || req.DiagnosticScope != "" || req.BugTarget != "" {
+			return nil, fmt.Errorf("the coordinator takes a text brief for this project")
+		}
+	}
 	if strings.TrimSpace(req.Duckling) == "" {
 		return nil, fmt.Errorf("pick the duckling to talk to")
 	}
@@ -178,6 +190,9 @@ func (s *Service) ChatStart(ctx context.Context, projectID string, req ChatStart
 	}
 
 	limits := s.chatBudget(projCfg)
+	if team != nil {
+		limits = s.prototypeBudget(projCfg)
+	}
 	run := &runlog.Run{
 		ID:                 runlog.GenerateRunID(),
 		ProjectID:          projectID,
@@ -196,6 +211,11 @@ func (s *Service) ChatStart(ctx context.Context, projectID string, req ChatStart
 		// The subject rides the record: the runs list should say what a chat
 		// was about without opening it.
 		Note: strings.TrimSpace(fmt.Sprintf("chat about %s %s", req.AboutKind, req.AboutID)),
+	}
+	if team != nil {
+		run.Roster = team
+		run.Origin = "coordinator"
+		run.Note = "chat about coordinator"
 	}
 	if req.AboutKind == "task" {
 		run.TaskID = req.AboutID
@@ -302,6 +322,12 @@ func (s *Service) ChatSendWith(ctx context.Context, runID, message string, opts 
 	about := strings.TrimPrefix(current.Note, "chat about ")
 	kind, id, _ := strings.Cut(about, " ")
 	duckling := current.Roster["consultant"]
+	if current.Origin == "coordinator" {
+		duckling = current.Roster["coordinator"]
+		if opts.Duckling != "" || len(images) > 0 {
+			return nil, fmt.Errorf("send text feedback to the seated coordinator")
+		}
+	}
 	// The requested consultant, if any. Whether it is a CHANGE is decided
 	// only under the run lock below: deciding it from this snapshot let a
 	// concurrent switch to the same duckling (during the image check) be
@@ -329,7 +355,11 @@ func (s *Service) ChatSendWith(ctx context.Context, runID, message string, opts 
 		cancel()
 		return nil, err
 	}
-	if seated := rs.run.Roster["consultant"]; seated != duckling && switchTo != "" {
+	seated := rs.run.Roster["consultant"]
+	if current.Origin == "coordinator" {
+		seated = rs.run.Roster["coordinator"]
+	}
+	if seated != duckling && switchTo != "" {
 		// Recorded only when the seat still differs, read under the lock.
 		recordConsultantSwitch(rs, w, switchTo, opts.Actor)
 	} else if seated != duckling {
@@ -377,6 +407,9 @@ func (s *Service) ChatSwitch(ctx context.Context, runID, duckling, actor string)
 	rs, current, err := s.chatRun(runID)
 	if err != nil {
 		return nil, err
+	}
+	if current.Origin == "coordinator" {
+		return nil, fmt.Errorf("this session uses the project coordinator")
 	}
 	// The same check ChatStart makes: the duckling must exist in the fleet.
 	if _, err := s.ducklings.Get(config.DucklingID(duckling)); err != nil {
@@ -514,6 +547,10 @@ func (s *Service) executeChatTurn(ctx context.Context, rs *runState, projectRoot
 		tracker = resumed
 		recordLimits(rs, limits)
 		rs.setTracker(tracker)
+	}
+	if rs.snapshotRun().Origin == "coordinator" {
+		s.coordinatePrototype(ctx, rs, projCfg, tracker)
+		return
 	}
 	readScopes, scopeEvidence, err := s.chatReadScopes(rs.run)
 	if err != nil {

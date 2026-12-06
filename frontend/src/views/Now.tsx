@@ -11,6 +11,7 @@
  */
 import { useEffect, useRef, useState } from "react";
 import type { Bug, Duckling, EngineClient, NextStep, ProjectLifecycle, Run, Task, RosterEntry, TraceError } from "../api/client";
+import { CoordinatorLauncher } from "../components/Coordinator";
 import { LifecycleStrip } from "../components/LifecycleStrip";
 import { useRuns, pendingForHuman, pendingApprovals } from "../store/runs";
 import { PendingApprovals } from "../components/ApprovalRequests";
@@ -258,6 +259,7 @@ export function Now({ client, projectId }: { client: EngineClient; projectId: st
         title="Now"
         subtitle="What needs you, what is moving, and the one clearest next step."
       />
+      {projectId && <CoordinatorLauncher key={projectId} client={client} projectId={projectId} />}
       <ContextStrip tone={attentionCount > 0 ? "attention" : "neutral"}>
         <div aria-live="polite" className="flex flex-wrap items-center gap-x-5 gap-y-1 text-ink-secondary">
           {attentionCount === 0 ? (

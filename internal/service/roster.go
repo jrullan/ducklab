@@ -287,7 +287,7 @@ func (s *Service) projectDefaultFor(proj *config.Project, mode string, role conf
 // mode-independent view and follows pair.
 func defaultSeatable(mode string, role config.Role) bool {
 	switch role {
-	case config.RoleTriager, config.RoleScribe, config.RoleConsultant:
+	case config.RoleTriager, config.RoleScribe, config.RoleConsultant, config.RoleCoordinator:
 		return true
 	case config.RoleImplementer:
 		return mode == "" || mode == "solo" || mode == "pair"
@@ -694,5 +694,5 @@ func joinComma(s []string) string {
 
 // isCommonRole names the mode-independent roles the Common board seats.
 func isCommonRole(role string) bool {
-	return role == string(config.RoleTriager) || role == string(config.RoleScribe) || role == string(config.RoleConsultant)
+	return role == string(config.RoleTriager) || role == string(config.RoleScribe) || role == string(config.RoleConsultant) || role == string(config.RoleCoordinator)
 }

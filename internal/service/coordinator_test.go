@@ -1,0 +1,195 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jrullan/ducklab/internal/config"
+	"github.com/jrullan/ducklab/internal/provider"
+)
+
+const demoPage = `<html><body><button id="play" onclick="document.querySelector('#status').textContent='Playing'">Start</button><p id="status">Ready</p></body></html>`
+
+var playCheck = PrototypeCheck{Target: "#play", Observe: "#status", Expected: "Playing"}
+
+func decisionJSON(action, worker, instruction string) string {
+	b, _ := json.Marshal(prototypeDecision{Action: action, Worker: worker, Instruction: instruction, Check: playCheck})
+	return string(b)
+}
+
+func TestCoordinatorRepairsReassignsAndPreservesVerifiedCheckpoint(t *testing.T) {
+	dir := t.TempDir()
+	team := map[string]string{"coordinator": "lead", "implementer": "local"}
+	var decisions, builds int
+	session := prototypeSession{dir: dir, team: team, brief: "Build a playable demo", note: func(string) {},
+		check: func(_ context.Context, p Prototype) error {
+			if p.HTML != demoPage {
+				return errors.New("Start did nothing")
+			}
+			return nil
+		},
+		call: func(_ context.Context, role config.Role, id, prompt string) (string, error) {
+			if role == config.RoleCoordinator {
+				decisions++
+				switch decisions {
+				case 1:
+					return decisionJSON("build", "local", "Implement Start"), nil
+				case 2:
+					if !strings.Contains(prompt, "Start did nothing") {
+						t.Fatal("coordinator missing failure")
+					}
+					return decisionJSON("build", "lead", "Repair Start"), nil
+				default:
+					return decisionJSON("deliver", "", "Click Start"), nil
+				}
+			}
+			builds++
+			if builds == 1 {
+				return "<html>broken</html>", nil
+			}
+			if id != "lead" || !strings.Contains(prompt, "broken") {
+				t.Fatal("repair lost candidate or assignee")
+			}
+			return demoPage, nil
+		}}
+	if got := session.iterate(context.Background()); got != "Click Start" {
+		t.Fatal(got)
+	}
+	session.brief += "\nFeedback: change the pace"
+	session.call = func(_ context.Context, role config.Role, id, prompt string) (string, error) {
+		if !strings.Contains(prompt, "change the pace") {
+			t.Fatal("missing feedback")
+		}
+		if role == config.RoleCoordinator {
+			return decisionJSON("build", "local", "Change pace"), nil
+		}
+		if !strings.Contains(prompt, demoPage) {
+			t.Fatal("missing previous checkpoint")
+		}
+		return "<html>regression</html>", nil
+	}
+	if got := session.iterate(context.Background()); !strings.Contains(got, "without a new verified") {
+		t.Fatal(got)
+	}
+	p, err := loadPrototype(dir)
+	if err != nil || p.HTML != demoPage || len(p.Checks) != 1 {
+		t.Fatalf("lost checkpoint: %+v %v", p, err)
+	}
+}
+
+func TestCoordinatorCannotDeliverUnverifiedOrAssignOutsideRoster(t *testing.T) {
+	calls := 0
+	session := prototypeSession{dir: t.TempDir(), team: map[string]string{"coordinator": "lead"}, note: func(string) {},
+		call: func(_ context.Context, role config.Role, id, prompt string) (string, error) {
+			calls++
+			if role != config.RoleCoordinator {
+				t.Fatal("unseated model ran")
+			}
+			if calls == 1 {
+				return decisionJSON("build", "external", "Build it"), nil
+			}
+			return decisionJSON("deliver", "", "done"), nil
+		}}
+	if got := session.iterate(context.Background()); !strings.Contains(got, "without a new verified") || calls != 4 {
+		t.Fatal(got, calls)
+	}
+}
+
+func TestProjectStartCoordinatorKeepsBriefAndFeedbackOnSameRun(t *testing.T) {
+	s := serviceWithDucklings(t, "lead", "local")
+	s.cfg.Defaults.RolePins = map[string][]string{"coordinator": {"lead"}, "implementer": {"local"}}
+	fake := s.providers["fake"].(*provider.Fake)
+	fake.ScriptFunc = func(req provider.ChatRequest, _ int) *provider.ChatResponse {
+		return &provider.ChatResponse{Choices: []provider.Choice{{FinishReason: provider.FinishStop, Message: provider.Message{Role: "assistant", Content: decisionJSON("ask", "", "Which control scheme?")}}}}
+	}
+	res, err := s.ProjectStart(context.Background(), ProjectStartRequest{Path: t.TempDir(), Name: "Pilot", Brief: "Play in one minute", Coordinate: true, GitName: "Pilot", GitEmail: "pilot@example.com"})
+	if err != nil || res.RunID == "" {
+		t.Fatalf("start: %+v %v", res, err)
+	}
+	ctx := context.Background()
+	rs := s.runs[res.RunID]
+	wait := func() {
+		t.Helper()
+		select {
+		case <-rs.done:
+		case <-time.After(5 * time.Second):
+			t.Fatal("coordinator timed out")
+		}
+	}
+	wait()
+	if r := rs.snapshotRun(); r.PendingKind != "chat" || r.Roster["coordinator"] != "lead" {
+		t.Fatalf("unexpected run: %+v", r)
+	}
+	if _, err := s.ChatSend(ctx, res.RunID, "Use arrows"); err != nil {
+		t.Fatal(err)
+	}
+	wait()
+	var found bool
+	for _, req := range fake.Requests() {
+		for _, msg := range req.Messages {
+			if strings.Contains(msg.Content, "Use arrows") && strings.Contains(msg.Content, "Play in one minute") {
+				found = true
+			}
+		}
+	}
+	if !found {
+		t.Fatal("feedback and brief did not reach the same coordinator")
+	}
+}
+
+func TestCoordinatorLiveBrowser(t *testing.T) {
+	if os.Getenv("DUCKLAB_TEST_BROWSER") != "1" {
+		t.Skip("set DUCKLAB_TEST_BROWSER=1 with Python Playwright and Chromium installed")
+	}
+	p := Prototype{HTML: demoPage, Checks: []PrototypeCheck{playCheck}}
+	if err := verifyPrototype(context.Background(), p); err != nil {
+		t.Fatal(err)
+	}
+	p.HTML = strings.Replace(demoPage, "Ready", "Playing", 1)
+	if err := verifyPrototype(context.Background(), p); err == nil {
+		t.Fatal("preexisting text accepted as evidence of a click")
+	}
+}
+
+// A scripted provider isolates orchestration from model quality. This crosses
+// the actual new-project entry point, both model seats and the browser process.
+func TestCoordinatorBrowserDeliveryThroughProjectStart(t *testing.T) {
+	if os.Getenv("DUCKLAB_TEST_BROWSER") != "1" {
+		t.Skip("requires Python Playwright and Chromium")
+	}
+	s := serviceWithDucklings(t, "lead", "local")
+	s.cfg.Defaults.RolePins = map[string][]string{"coordinator": {"lead"}, "implementer": {"local"}}
+	fake := s.providers["fake"].(*provider.Fake)
+	fake.ScriptFunc = func(req provider.ChatRequest, _ int) *provider.ChatResponse {
+		answer := decisionJSON("build", "local", "Make Start begin the game")
+		if req.Model == "m-local" {
+			answer = demoPage
+		}
+		for _, m := range req.Messages {
+			if req.Model == "m-lead" && strings.Contains(m.Content, "New checkpoint this iteration: true") {
+				answer = decisionJSON("deliver", "", "Click Start to play.")
+			}
+		}
+		return &provider.ChatResponse{Choices: []provider.Choice{{FinishReason: provider.FinishStop, Message: provider.Message{Role: "assistant", Content: answer}}}}
+	}
+	result, err := s.ProjectStart(context.Background(), ProjectStartRequest{Path: t.TempDir(), Name: "Game", Brief: "A game with a Start button", Coordinate: true, GitName: "Pilot", GitEmail: "pilot@example.com"})
+	if err != nil || result.RunID == "" {
+		t.Fatalf("start: %+v %v", result, err)
+	}
+	rs := s.runs[result.RunID]
+	select {
+	case <-rs.done:
+	case <-time.After(60 * time.Second):
+		t.Fatal("delivery timed out")
+	}
+	p, err := s.RunPrototype(result.RunID)
+	if err != nil || p.HTML != demoPage {
+		transcript, _ := s.RunTranscript(context.Background(), result.RunID)
+		t.Fatalf("delivery failed: %v\n%s", err, transcript)
+	}
+}

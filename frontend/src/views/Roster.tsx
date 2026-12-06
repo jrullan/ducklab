@@ -12,7 +12,7 @@ const MODES = ["common", "council", "solo", "pair", "split", "tournament"];
 // One line each, in the spec's own words (05 §4): what the mode is FOR, so a
 // person seating it knows what they are staffing.
 const MODE_BLURB: Record<string, string> = {
-  common: "shared by every mode — the triager classifies bug reports, the consultant advises, the scribe writes release notes",
+  common: "shared by every mode — the coordinator directs prototypes, the triager classifies bug reports, the consultant advises, the scribe writes release notes",
   council: "the artifact modes — intake, spec and plan: an architect drafts, reviewers critique, no code is written",
   solo: "the yardstick — one implementer builds until the gate passes; the advisor is a rubber duck it may consult",
   pair: "driver and navigator — an implementer builds, a reviewer reads each round; the advisor steps in on distress",
@@ -28,7 +28,7 @@ const pinned = (entry: Entry) => entry.source === "project pin" || entry.source 
 const multiSlot = (mode: string, role: string): boolean =>
   (mode === "council" && role === "reviewer") || ((mode === "split" || mode === "tournament") && role === "implementer");
 const columnsFor = (mode: string): string[] | null =>
-  mode === "common" ? ["triager", "consultant", "scribe"] : rolesForMode(mode);
+  mode === "common" ? ["coordinator", "triager", "consultant", "scribe"] : rolesForMode(mode);
 // One grammar for evidence everywhere: "84% · 198 runs · $0.21/run ·
 // coding 68.8". Positive when there is some, one quiet word when there is
 // none — not three negatives in a row. Few runs are said to be few: a 0%

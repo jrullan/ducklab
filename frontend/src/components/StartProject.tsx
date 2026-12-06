@@ -41,6 +41,7 @@ export function StartProject({
   modelWarning?: string;
 }) {
   const [brief, setBrief] = useState("");
+  const [coordinate, setCoordinate] = useState(false);
   const [name, setName] = useState("");
   const [path, setPath] = useState("");
   const [refsText, setRefsText] = useState("");
@@ -76,7 +77,7 @@ export function StartProject({
     ? "Use a full folder path, like /home/you/app or C:\\Users\\you\\app (Browse fills one in), or leave it empty for the default."
     : null;
   const identityMissing = needIdentity && (!gitName.trim() || !gitEmail.trim());
-  const canStart = !!name.trim() && !pathProblem && !identityMissing && !busy;
+  const canStart = (!coordinate || !!brief.trim()) && !!name.trim() && !pathProblem && !identityMissing && !busy;
 
   const start = async () => {
     setBusy(true);
@@ -86,8 +87,9 @@ export function StartProject({
         name: name.trim(),
         brief: brief.trim(),
         ...(path.trim() ? { path: path.trim() } : {}),
-        ...(refs.length ? { refs: stageRefs(refs, scopeRefs) } : {}),
-        ...(preset ? { preset } : {}),
+        ...(coordinate ? { coordinate: true } : {}),
+        ...(!coordinate && refs.length ? { refs: stageRefs(refs, scopeRefs) } : {}),
+        ...(!coordinate && preset ? { preset } : {}),
         ...(needIdentity ? { git_name: gitName.trim(), git_email: gitEmail.trim() } : {}),
       });
       onStarted(result);
@@ -123,7 +125,12 @@ export function StartProject({
         <input data-testid="start-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="TI-36X calculator" className={field} />
       </label>
 
-      {presets.length > 0 && (
+      <label className="flex items-center gap-2 text-sm">
+        <input type="checkbox" checked={coordinate} onChange={(e) => setCoordinate(e.target.checked)} />
+        Delegate a browser prototype to the coordinator
+      </label>
+
+      {!coordinate && presets.length > 0 && (
         <fieldset className="space-y-1" data-testid="start-presets">
           <legend className="text-sm font-medium text-ink">What kind of project?</legend>
           {[{ id: "", label: "Something else", summary: "Ducklab sets nothing up; you configure how it runs later." }, ...presets].map((p) => (
@@ -146,7 +153,7 @@ export function StartProject({
         </fieldset>
       )}
 
-      <div className="space-y-1">
+      {!coordinate && <div className="space-y-1">
         <span className="text-sm font-medium text-ink">References <span className="font-normal text-ink-muted">(optional)</span></span>
         <p className="text-xs text-ink-secondary">
           Documents (.md, .txt) or images (.png, .jpg, .webp, .gif) of what it should look like, one per line.
@@ -178,7 +185,7 @@ export function StartProject({
             })
           }
         />
-      </div>
+      </div>}
 
       <div className="space-y-1">
         <span className="text-sm font-medium text-ink">Folder <span className="font-normal text-ink-muted">(optional)</span></span>
@@ -224,9 +231,9 @@ export function StartProject({
           disabled={!canStart}
           className="rounded border border-good px-4 py-2 text-sm font-medium text-good disabled:border-hairline disabled:text-ink-muted disabled:opacity-50"
         >
-          {busy ? "Creating…" : "Create project and draft the requirements"}
+          {busy ? "Creating…" : coordinate ? "Start coordinated prototype" : "Create project and draft the requirements"}
         </button>
-        <span className="text-xs text-ink-muted">You approve the requirements before anything else happens.</span>
+        <span className="text-xs text-ink-muted">{coordinate ? "The coordinator and implementer use the text brief and return a tested, self-contained web page for feedback." : "You approve the requirements before anything else happens."}</span>
       </div>
       {modelWarning && <p className="text-xs text-warning" data-testid="start-model-warning">{modelWarning}</p>}
       {failure && <p className="text-sm text-critical" data-testid="start-failure">{failure}</p>}

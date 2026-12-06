@@ -1512,6 +1512,9 @@ slice_probes entry per acceptance slice, in order, plus ownership. A
 build-target is output identity, not evidence that the task owns the build
 definition it must edit.`, strings.Join(specs, ", "), strings.Join(tasks, ", "))
 	}
+	if turn.Persona == "prototype-builder" {
+		rolePrompt = "Implement the delegated browser prototype. Return the complete self-contained HTML document as your answer."
+	}
 	if turn.Persona == "consultant" {
 		rolePrompt = consultantPrompt
 	}
@@ -1649,6 +1652,8 @@ func lastChars(s string, n int) string {
 // the verdict contract.
 func getRolePrompt(role config.Role) string {
 	switch role {
+	case config.RoleCoordinator:
+		return "You coordinate the project. Follow the owner’s brief and preferences, delegate reversible decisions, and base delivery claims on observed verification. Return the requested decision JSON."
 	case config.RoleImplementer:
 		return implementerPrompt
 	case config.RoleReviewer:

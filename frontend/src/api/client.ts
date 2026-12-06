@@ -93,6 +93,7 @@ export interface ProjectStartRequest {
   /** Absolute folder; empty means ~/Ducklab/<name-slug>. */
   path?: string;
   brief: string;
+  coordinate?: boolean;
   /** Plain path = background; {path, role: "scope"} = describes what to build (B-520). */
   refs?: StageRef[];
   /** A kind of project to set up (B-459); empty sets nothing up. */
@@ -1739,6 +1740,9 @@ export class EngineClient {
     );
   }
   /** What a person asked this run for. Empty for runs that were not seeded. */
+  runPrototype(id: string) {
+    return this.request<{ html: string; checks: {target: string; key?: string; observe: string; expected: string}[] | null }>("GET", `/v1/runs/${id}/prototype`);
+  }
   runBrief(id: string) {
     return this.request<{ brief: string }>("GET", `/v1/runs/${id}/brief`).then((r) => r.brief ?? "");
   }

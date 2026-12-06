@@ -346,7 +346,7 @@ func (s *Service) resolveCanonicalRoster(projCfg *config.Project, mode string) (
 			// Every role but the advisor: a duck nobody asked for is the one
 			// seat that must stay empty (it costs a turn and speaks into the
 			// run), and the harness already knows what an empty duck means.
-			if role == config.RoleHuman || role == config.RoleAdvisor || out[role] != "" {
+			if role == config.RoleHuman || role == config.RoleAdvisor || role == config.RoleCoordinator || out[role] != "" {
 				continue
 			}
 			for _, id := range availableIDs {

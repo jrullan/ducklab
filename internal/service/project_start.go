@@ -31,6 +31,8 @@ type ProjectStartRequest struct {
 	Path string `json:"path,omitempty"`
 	// Brief is what to build. Empty starts the intake as an interview.
 	Brief string `json:"brief"`
+	// Coordinate starts a delegated browser prototype session from the brief.
+	Coordinate bool `json:"coordinate,omitempty"`
 	// Refs are reference documents or images (B-457). Each is a plain path
 	// (background) or {"path", "role": "scope"} when it describes the product
 	// the brief asks to build (B-520).
@@ -127,6 +129,14 @@ func (s *Service) ProjectStart(ctx context.Context, req ProjectStartRequest) (*P
 	if name == "" {
 		return nil, fmt.Errorf("a project name is required")
 	}
+	if req.Coordinate {
+		if strings.TrimSpace(req.Brief) == "" {
+			return nil, fmt.Errorf("a coordinator session needs a brief")
+		}
+		if len(req.Refs) > 0 || req.Preset != "" {
+			return nil, fmt.Errorf("browser prototype sessions accept a text brief and use their own self-contained preview")
+		}
+	}
 	var preset ProjectPreset
 	if req.Preset != "" {
 		p, ok := presetByID(req.Preset)
@@ -193,6 +203,15 @@ func (s *Service) ProjectStart(ctx context.Context, req ProjectStartRequest) (*P
 	// lost them.
 	if err := commitProjectSetup(project.Path, project.ID, setup); err != nil {
 		return nil, fmt.Errorf("commit the project setup: %w", err)
+	}
+	if req.Coordinate {
+		run, err := s.ChatStart(ctx, project.ID, ChatStartRequest{AboutKind: "coordinator", Message: req.Brief})
+		if err != nil {
+			out.IntakeError = err.Error()
+		} else {
+			out.RunID = run.ID
+		}
+		return out, nil
 	}
 	run, err := s.StageStart(ctx, project.ID, StageRequest{
 		Stage: "intake", From: strings.TrimSpace(req.Brief), Refs: refs,

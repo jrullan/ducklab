@@ -41,6 +41,7 @@ const (
 	RoleAdvisor     Role = "advisor"
 	RoleScribe      Role = "scribe"
 	RoleConsultant  Role = "consultant"
+	RoleCoordinator Role = "coordinator"
 	RoleHuman       Role = "human"
 )
 
@@ -48,7 +49,7 @@ const (
 func ValidRoles() []Role {
 	return []Role{
 		RoleArchitect, RoleImplementer, RoleReviewer,
-		RoleJudge, RoleTriager, RoleAdvisor, RoleScribe, RoleConsultant, RoleHuman,
+		RoleJudge, RoleTriager, RoleAdvisor, RoleScribe, RoleConsultant, RoleCoordinator, RoleHuman,
 	}
 }
 

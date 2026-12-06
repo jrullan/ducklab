@@ -677,6 +677,15 @@ func (s *Server) handleProjectGateAdopt(w http.ResponseWriter, r *http.Request) 
 	s.json(w, http.StatusOK, st)
 }
 
+func (s *Server) handleRunPrototype(w http.ResponseWriter, r *http.Request) {
+	p, err := s.svc.RunPrototype(r.PathValue("id"))
+	if err != nil {
+		s.error(w, http.StatusBadRequest, "prototype_error", err.Error())
+		return
+	}
+	s.json(w, http.StatusOK, p)
+}
+
 func (s *Server) handleRunBrief(w http.ResponseWriter, r *http.Request) {
 	// Absent for most runs, which is not an error: only a seeded stage has one.
 	brief, _ := s.svc.RunBrief(r.Context(), r.PathValue("id"))

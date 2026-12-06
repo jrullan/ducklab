@@ -50,6 +50,7 @@ var roleToolbelts = map[config.Role][]string{
 	config.RoleScribe: {
 		"fs_read", "artifact_read",
 	},
+	config.RoleCoordinator: {},
 	config.RoleConsultant: {
 		"fs_read", "fs_search", "artifact_read", "roster_read",
 	},

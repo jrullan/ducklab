@@ -19,6 +19,7 @@ import { StatusChip } from "../components/StatusChip";
 import { QuestionOptions } from "../components/QuestionOptions";
 import { RemoveTask } from "../components/RemoveTask";
 import { ChatAbout } from "../components/ChatAbout";
+import { CoordinatorPreview } from "../components/Coordinator";
 import { ChatComposer } from "../components/ChatComposer";
 import { useConsultant } from "../store/consultant";
 import { DecisionCard } from "../components/DecisionCard";
@@ -2431,6 +2432,7 @@ export function RunView({ runId, client }: { runId: string; client: EngineClient
           transcript scrolls INSIDE the list above, so sitting right under it
           keeps the reply box in reach without floating over the timeline and
           the model-calls dock, which a viewport-sticky composer did. */}
+      {run.roster?.coordinator && run.stage === "chat" && <CoordinatorPreview client={client} run={run} />}
       {chatLive && (
         <ChatComposer client={client} run={run} ducklings={fleet} waiting={pending?.kind === "chat"} />
       )}
