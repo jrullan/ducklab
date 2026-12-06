@@ -300,6 +300,7 @@ export function RunView({ runId, client }: { runId: string; client: EngineClient
   // was ASKED must be reachable from anywhere in a long transcript without
   // scrolling back, and must not spend the viewport on itself when it is not
   // being read.
+  const [coordinatorRecord, setCoordinatorRecord] = useState("");
   const [taskOpen, setTaskOpen] = useState(false);
   const tabPanelRef = useRef<HTMLDivElement | null>(null);
   // Explicit expand/collapse choices per turn identity. Held HERE
@@ -1332,6 +1333,20 @@ export function RunView({ runId, client }: { runId: string; client: EngineClient
   const jumpTo = (testId: string) => {
     document.querySelector<HTMLElement>(`[data-testid="${testId}"]`)?.scrollIntoView?.({ behavior: "smooth", block: "start" });
   };
+  const coordinated = run.stage === "chat" && !!run.roster?.coordinator;
+  if (coordinated && coordinatorRecord !== run.id) {
+    const latest = events.filter(e => e.type === "message" && e.data?.role === "coordinator").at(-1);
+    return <main className="mx-auto max-w-5xl space-y-3 p-4" data-testid="coordinator-session">
+      <header className="flex items-center justify-between">
+        <h2 className="text-lg font-medium">Project coordinator</h2>
+        <button type="button" onClick={() => setCoordinatorRecord(run.id)} className="text-sm underline">Run details</button>
+      </header>
+      <CoordinatorPreview client={client} run={run} />
+      {latest && <p className="whitespace-pre-wrap text-sm">{String(latest.data?.content ?? "")}</p>}
+      {run.failure && <p role="alert" className="text-sm text-critical">{run.failure}</p>}
+      {chatLive && <ChatComposer client={client} run={run} ducklings={fleet} waiting={pending?.kind === "chat"} />}
+    </main>;
+  }
   return (
     <div ref={runContainerRef} data-testid="run-view">
       {/* Pinned while the transcript scrolls: the header is the run's
@@ -1341,6 +1356,7 @@ export function RunView({ runId, client }: { runId: string; client: EngineClient
           abort without scrolling back up. Opaque so the lanes pass under
           it, not through it. */}
       <header className="sticky top-0 z-20 border-b border-hairline bg-page px-4 py-3">
+        {coordinated && <button type="button" onClick={() => setCoordinatorRecord("")} className="mb-2 text-sm underline">Back to prototype</button>}
         {documentChat && documentStage && <a data-testid="chat-document-return" href={routeHref({ name: "cycle", stage: documentStage, section: documentChat })} className="mb-2 inline-block text-xs font-medium text-ink-muted underline hover:text-ink">← Back to {documentChat}</a>}
         <div className="flex flex-wrap items-center gap-3">
         {/* A run with no task showed nothing at all: the header of a triage or
@@ -2432,7 +2448,6 @@ export function RunView({ runId, client }: { runId: string; client: EngineClient
           transcript scrolls INSIDE the list above, so sitting right under it
           keeps the reply box in reach without floating over the timeline and
           the model-calls dock, which a viewport-sticky composer did. */}
-      {run.roster?.coordinator && run.stage === "chat" && <CoordinatorPreview client={client} run={run} />}
       {chatLive && (
         <ChatComposer client={client} run={run} ducklings={fleet} waiting={pending?.kind === "chat"} />
       )}

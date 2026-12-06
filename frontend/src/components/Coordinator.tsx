@@ -34,6 +34,7 @@ const policy = `<!doctype html><meta http-equiv="Content-Security-Policy" conten
 export function CoordinatorPreview({ client, run }: { client: EngineClient; run: Run }) {
   const [page, setPage] = useState("");
   const [error, setError] = useState("");
+  useEffect(() => { setPage(""); setError(""); }, [run.id]);
   useEffect(() => {
     let live = true;
     let timer: ReturnType<typeof setTimeout>;
@@ -44,7 +45,6 @@ export function CoordinatorPreview({ client, run }: { client: EngineClient; run:
       } catch (e) { if (live) setError(String(e)); }
       if (live && (run.status === "running" || run.status === "queued")) timer = setTimeout(load, 4000);
     }
-    setPage("");
     void load();
     return () => { live = false; clearTimeout(timer); };
   }, [client, run.id, run.status, run.pending_since]);
@@ -58,7 +58,7 @@ export function CoordinatorPreview({ client, run }: { client: EngineClient; run:
   }
   return <section className="space-y-2 p-3">
     <h3 className="text-sm font-medium">Verified prototype</h3>
-    {page ? <iframe title="Verified prototype" sandbox="allow-scripts" referrerPolicy="no-referrer" srcDoc={policy + page} className="h-96 w-full rounded border border-hairline bg-white" /> : <p className="text-sm text-ink-muted">Waiting for a browser-verified version.</p>}
+    {page ? <iframe title="Verified prototype" sandbox="allow-scripts" referrerPolicy="no-referrer" srcDoc={policy + page} className="h-96 w-full rounded border border-hairline bg-white" /> : <p className="text-sm text-ink-muted">{run.status === "running" || run.status === "queued" ? "Waiting for a browser-verified version." : "No version has passed the browser checks yet."}</p>}
     {page && <button type="button" className="text-sm underline" onClick={download}>Download prototype</button>}
     {error && <p role="alert">{error}</p>}
   </section>;
