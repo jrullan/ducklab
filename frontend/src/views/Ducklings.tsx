@@ -98,7 +98,7 @@ export function Ducklings({ client, only, projectId }: {
 
   return (
     <div data-testid="ducklings-view" className="space-y-4 p-4">
-      {failure && (
+      {failure && editing === null && (
         <p className="text-critical" data-testid="fleet-error">
           {failure}
         </p>
@@ -140,7 +140,7 @@ export function Ducklings({ client, only, projectId }: {
                 roster={ducklings.map((x) => x.id)}
                 color={colors[d.id]}
                 provider={providers.find((p) => p.id === d.provider)}
-                onEdit={() => setEditing(d.id)}
+                onEdit={() => { setFailure(null); setEditing(d.id); }}
                 onRemove={() => void client.ducklingRemove(d.id).then(() => done()).catch(done)}
                 onSaved={done}
                 client={client}
@@ -158,6 +158,7 @@ export function Ducklings({ client, only, projectId }: {
           onClose={() => setEditing(null)}
           testId="duckling-edit-inplace"
         >
+          {failure && <p role="alert" className="text-critical">{failure}</p>}
           <DucklingForm
             key={editing}
             client={client}
@@ -701,6 +702,16 @@ function SubscriptionSignIn({
   );
 }
 
+// Cards display grouped token counts. Pasting a displayed limit back into
+// the editor must never turn it into an unset value.
+function tokenCount(input: string): number | null {
+  const value = input.trim();
+  if (!value) return null;
+  if (!/^(?:\d+|\d{1,3}(?:,\d{3})+)$/.test(value)) return NaN;
+  const count = Number(value.replace(/,/g, ""));
+  return Number.isSafeInteger(count) && count > 0 ? count : NaN;
+}
+
 function DucklingForm({
   client,
   providers,
@@ -727,7 +738,7 @@ function DucklingForm({
   const [endpointsLoaded, setEndpointsLoaded] = useState(false);
   const [tier, setTier] = useState(existing?.tier ?? "");
   const [roles, setRoles] = useState<string[]>(existing?.roles ?? []);
-  const [contextTokens, setContextTokens] = useState(String(existing?.caps?.context_tokens ?? ""));
+  const [contextTokens, setContextTokens] = useState(String(existing?.caps?.context_tokens || ""));
   const [nativeTools, setNativeTools] = useState(existing?.caps?.native_tools !== false);
   // Declared, not probed: a text-only model sent an image array gets a 400,
   // so the person states what their endpoint accepts. Off, a bug's
@@ -804,7 +815,13 @@ function DucklingForm({
     }
   };
 
+  const replyLimit = tokenCount(maxTokens);
+  const contextLimit = tokenCount(contextTokens);
+  const invalidReply = Number.isNaN(replyLimit);
+  const invalidContext = Number.isNaN(contextLimit);
+
   const save = () => {
+    if (invalidReply || invalidContext) return;
     void client
       .ducklingSet(id.trim(), {
         provider,
@@ -820,7 +837,7 @@ function DucklingForm({
         // an unset temperature is the endpoint's default, and collapsing the
         // two would silently change how every existing duckling generates.
         params: {
-          max_tokens: maxTokens.trim() === "" ? null : Number(maxTokens) || null,
+          max_tokens: replyLimit,
           temperature: temperature.trim() === "" ? null : Number(temperature),
           top_p: existing?.params?.top_p ?? null,
           disable_thinking: disableThinking,
@@ -832,7 +849,7 @@ function DucklingForm({
         notes: existing?.notes ?? "",
         caps: {
           native_tools: nativeTools,
-          context_tokens: Number(contextTokens) || 0,
+          context_tokens: contextLimit ?? 0,
           ...(vision === undefined ? {} : { vision }),
         },
         cost: { input_per_mtok: Number(costIn) || 0, output_per_mtok: Number(costOut) || 0 },
@@ -890,6 +907,23 @@ function DucklingForm({
             onChange={(e) => setModel(e.target.value)}
             className="rounded border border-hairline bg-surface2 px-2 py-1 text-sm text-ink"
           />
+        </label>
+      </div>
+
+      <div className="grid gap-2 sm:grid-cols-2">
+        <label className="flex flex-col gap-1 text-xs text-ink-secondary">
+          Max output tokens per reply
+          <input data-testid="duckling-max-tokens" value={maxTokens} inputMode="numeric"
+            aria-invalid={invalidReply} placeholder="Automatic" onChange={e => setMaxTokens(e.target.value)}
+            className="rounded border border-hairline bg-surface2 px-2 py-1 text-sm text-ink" />
+          {invalidReply && <span role="alert">Enter a positive whole number, such as 131,072.</span>}
+        </label>
+        <label className="flex flex-col gap-1 text-xs text-ink-secondary">
+          Context window (tokens)
+          <input data-testid="duckling-context" value={contextTokens} inputMode="numeric"
+            aria-invalid={invalidContext} placeholder="Automatic" onChange={e => setContextTokens(e.target.value)}
+            className="rounded border border-hairline bg-surface2 px-2 py-1 text-sm text-ink" />
+          {invalidContext && <span role="alert">Enter a positive whole number, such as 262,144.</span>}
         </label>
       </div>
 
@@ -965,16 +999,7 @@ function DucklingForm({
       )}
 
       <div className="flex flex-wrap items-center gap-3 text-sm text-ink-secondary">
-        <label className="flex items-center gap-1">
-          context
-          <input
-            aria-label="context tokens"
-            data-testid="duckling-context"
-            value={contextTokens}
-            onChange={(e) => setContextTokens(e.target.value)}
-            className="w-24 rounded border border-hairline bg-surface2 px-2 py-1"
-          />
-        </label>
+
         <label className="flex items-center gap-1">
           <input
             type="checkbox"
@@ -1062,17 +1087,7 @@ function DucklingForm({
           and returns nothing — which reads as a transport fault rather than a
           setting. */}
       <div className="flex flex-wrap items-center gap-3 text-sm text-ink-secondary">
-        <label className="flex items-center gap-1">
-          max tokens
-          <input
-            aria-label="max tokens"
-            data-testid="duckling-max-tokens"
-            placeholder="endpoint default"
-            value={maxTokens}
-            onChange={(e) => setMaxTokens(e.target.value)}
-            className="w-32 rounded border border-hairline bg-surface2 px-2 py-1"
-          />
-        </label>
+
         <label className="flex items-center gap-1">
           temperature
           <input
@@ -1139,7 +1154,7 @@ function DucklingForm({
         <button
           type="button"
           onClick={save}
-          disabled={!id.trim() || !model.trim() || !provider}
+          disabled={!id.trim() || !model.trim() || !provider || invalidReply || invalidContext}
           data-testid="duckling-save"
           className="rounded border border-hairline px-2 py-1 text-sm disabled:opacity-40"
         >

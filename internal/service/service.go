@@ -1275,7 +1275,17 @@ func stageProgress(root string) map[string]string {
 
 // DucklingList lists ducklings.
 func (s *Service) DucklingList(ctx context.Context) ([]*duckling.Duckling, error) {
-	return s.ducklings.List(), nil
+	s.cfgMu.RLock()
+	defer s.cfgMu.RUnlock()
+	fleet := s.ducklings.List()
+	for _, d := range fleet {
+		// An old probe can still report a default window. The editor and the
+		// model loop must both honor the explicitly configured context.
+		if limit := s.cfg.Ducklings[d.ID].Caps.ContextTokens; limit != nil && *limit > 0 {
+			d.Caps.ContextTokens = *limit
+		}
+	}
+	return fleet, nil
 }
 
 // DucklingProbe probes a duckling.

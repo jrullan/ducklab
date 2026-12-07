@@ -7,9 +7,13 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jrullan/ducklab/internal/agent"
+	"github.com/jrullan/ducklab/internal/budget"
 	"github.com/jrullan/ducklab/internal/bus"
 	"github.com/jrullan/ducklab/internal/config"
+	"github.com/jrullan/ducklab/internal/duckling"
 	"github.com/jrullan/ducklab/internal/provider"
+	"github.com/jrullan/ducklab/internal/tools"
 )
 
 // A service that can write its config back, which is what editing a duckling
@@ -263,5 +267,48 @@ func TestAttributedDucklingUpdateWritesGlobalConfigAudit(t *testing.T) {
 		if !strings.Contains(string(audit), want) {
 			t.Errorf("audit lacks %s: %s", want, audit)
 		}
+	}
+}
+
+func TestDucklingTokenEditSurvivesRestartAndReachesProvider(t *testing.T) {
+	s := writableService(t, "aimax")
+	err := s.DucklingUpdate("aimax", map[string]interface{}{
+		"params": map[string]interface{}{"max_tokens": 131072},
+		"caps":   map[string]interface{}{"context_tokens": 262144, "native_tools": true},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.LoadGlobal(s.configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = duckling.LoadCapsCache().Put("fake", "m-aimax", &duckling.Capabilities{ContextTokens: 32768}); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := New(cfg, Options{Bus: bus.New(16), ConfigPath: s.configPath})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	fleet, err := restored.DucklingList(ctx)
+	if err != nil || len(fleet) != 1 || fleet[0].Caps.ContextTokens != 262144 || fleet[0].Params.MaxTokens == nil || *fleet[0].Params.MaxTokens != 131072 {
+		t.Fatalf("restored limits: %+v, %v", fleet, err)
+	}
+	fake := restored.providers["fake"].(*provider.Fake)
+	fake.ScriptFunc = func(provider.ChatRequest, int) *provider.ChatResponse {
+		return &provider.ChatResponse{Choices: []provider.Choice{{FinishReason: provider.FinishStop, Message: provider.Message{Role: "assistant", Content: "Done"}}}}
+	}
+	loop, err := restored.buildLoop(ctx, "aimax", budget.NewTracker(&budget.Budget{}), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = agent.RunTurn(ctx, loop, &agent.Turn{Duckling: "aimax", Role: config.RoleImplementer, Persona: "prototype-builder", Contract: "freeform", Prompt: "Build a prototype", MaxTurns: 1}, &tools.ExecContext{ProjectRoot: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	requests := fake.Requests()
+	if len(requests) != 1 || requests[0].MaxTokens == nil || *requests[0].MaxTokens != 131072 {
+		t.Fatal("prototype request did not use the saved output limit")
 	}
 }
