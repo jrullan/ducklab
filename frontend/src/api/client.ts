@@ -94,6 +94,7 @@ export interface ProjectStartRequest {
   path?: string;
   brief: string;
   coordinate?: boolean;
+  coordinator?: string;
   /** Plain path = background; {path, role: "scope"} = describes what to build (B-520). */
   refs?: StageRef[];
   /** A kind of project to set up (B-459); empty sets nothing up. */

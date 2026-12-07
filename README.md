@@ -83,11 +83,13 @@ facts a third party re-derives, never assessments.
 
 ## Delegate a browser prototype
 
-Choose a coordinator in **Roster → Common** (global or project). In **New project**, enter the brief and choose **Delegate a browser prototype to the coordinator**. For an existing project, use **Now → Delegate a browser prototype**.
+Set a global coordinator in **Flock → Common**, even before creating your first project. In **New project**, enter the brief and choose **Delegate a browser prototype to the coordinator**. Use the global coordinator or pick one for this project in the same form. For an existing project, use **Now → Delegate a browser prototype**.
+
+At the start of each iteration the engine sends a short inference request to each distinct model seated as coordinator or implementer. The session records which models answered and counts reported token use against the project budget. An unavailable implementer is skipped. If the selected coordinator is unavailable, change its seat and send a message in the same session to retry.
 
 The coordinator picks a playable slice and an interaction to check, assigns the work to a seated implementer, and can simplify or reassign a failed attempt. It may implement a slice itself. Sessions share the project's model budget across replies. Each iteration uses up to four decisions and the configured wall-clock limit, capped at one hour. Include priorities and preferences in the brief. Project memory and feedback carry into the next iteration.
 
-This first delivery path produces one self-contained HTML file. The engine's Python needs Playwright and its Chromium browser (`python3 -m pip install playwright` and `python3 -m playwright install chromium`). Chromium runs with its sandbox enabled. The verifier opens a fresh offline browser context per check, clicks a control or presses a key, and checks the resulting visible state. Every saved revision passes all retained interactions. The run view lets you play or download that revision and send feedback. Prototype sessions keep their artifacts in the run record and leave project source and publication to the existing development workflow.
+This first delivery path produces one self-contained HTML file. The engine's Python needs Playwright and its Chromium browser (`python3 -m pip install playwright` and `python3 -m playwright install chromium`). Before the first implementation turn, the engine opens a test page in sandboxed Chromium. If Ubuntu reports a namespace denial, check the kernel journal for an AppArmor denial for the Playwright Chromium executable named in the run. Browser updates can change its path. The verifier opens a fresh offline browser context per check, clicks a control or presses a key, and checks the resulting visible state. Every saved revision passes all retained interactions. The run view lets you play or download that revision and send feedback. Prototype sessions keep their artifacts in the run record and leave project source and publication to the existing development workflow.
 
 ## Status
 

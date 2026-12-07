@@ -1165,6 +1165,7 @@ export interface ServiceProjectPreset {
 export interface ServiceProjectStartRequest {
   brief?: string;
   coordinate?: boolean;
+  coordinator?: string;
   git_email?: string;
   git_name?: string;
   name?: string;

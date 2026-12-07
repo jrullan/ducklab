@@ -101,8 +101,9 @@ function CriteriaPanel({ client, onSaved }: { client: EngineClient; onSaved: () 
 }
 
 export function Roster({ client, projectId, projectName }: { client: EngineClient; projectId: string; projectName?: string }) {
-  const [scope, setScope] = useState<"global" | "project">("global");
-  const [activeMode, setActiveMode] = useState("pair");
+  const [requestedScope, setScope] = useState<"global" | "project">("global");
+  const scope = projectId ? requestedScope : "global";
+  const [activeMode, setActiveMode] = useState(projectId ? "pair" : "common");
   const [ducks, setDucks] = useState<Duckling[]>([]);
   const [scorecards, setScorecards] = useState<Scorecard[]>([]);
   const [boards, setBoards] = useState<Record<string, Entry[]>>({});
@@ -198,7 +199,7 @@ export function Roster({ client, projectId, projectName }: { client: EngineClien
     <header className="flex flex-wrap items-start gap-4 border-b border-hairline pb-4">
       <div className="min-w-0 flex-1"><p className="text-xs uppercase tracking-[0.14em] text-ink-muted">Team defaults</p><h1 className="mt-1 text-xl font-semibold">Flock</h1><p className="mt-1 max-w-2xl text-sm text-ink-muted">Choose the default ducklings for each operating mode. Task launches and relaunches can override these seats for an individual run.</p></div>
       <div className="flex rounded border border-hairline bg-surface1 p-1" data-testid="roster-scope" aria-label="Flock scope">
-        <button type="button" className={`rounded px-3 py-1.5 text-sm ${scope === "project" ? "bg-surface2 font-semibold text-ink" : "text-ink-muted"}`} onClick={() => setScope("project")}>Project · {projectName ?? projectId}</button>
+        <button type="button" className={`rounded px-3 py-1.5 text-sm ${scope === "project" ? "bg-surface2 font-semibold text-ink" : "text-ink-muted"}`} disabled={!projectId} onClick={() => setScope("project")}>Project · {projectName ?? projectId}</button>
         <button type="button" className={`rounded px-3 py-1.5 text-sm ${scope === "global" ? "bg-surface2 font-semibold text-ink" : "text-ink-muted"}`} onClick={() => setScope("global")}>Global defaults</button>
       </div>
       <button type="button" className="rounded border border-hairline px-3 py-1.5 text-sm text-ink-muted hover:text-ink" data-testid="roster-criteria-toggle" aria-expanded={criteriaOpen} title="how seats are suggested" onClick={() => setCriteriaOpen((v) => !v)}>{criteriaOpen ? "Hide criteria" : "Suggestion criteria"}</button>

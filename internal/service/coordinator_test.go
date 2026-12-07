@@ -100,14 +100,51 @@ func TestCoordinatorCannotDeliverUnverifiedOrAssignOutsideRoster(t *testing.T) {
 	}
 }
 
+func TestCoordinatorPreflightVerifiesDistinctSeatsAndSkipsOfflineWorkers(t *testing.T) {
+	seats := map[string]string{"coordinator": "lead", "implementer": "offline", "implementer_1": "backup", "implementer_2": "backup"}
+	counts := map[string]int{}
+	probe := func(_ context.Context, id string) error {
+		counts[id]++
+		if id == "offline" {
+			return errors.New("endpoint unavailable")
+		}
+		return nil
+	}
+	team, err := availablePrototypeTeam(context.Background(), seats, probe, func(string) {})
+	if err != nil || team["implementer"] != "backup" || teamHas(team, "offline") || counts["backup"] != 1 {
+		t.Fatalf("team %v, probe counts %v, error %v", team, counts, err)
+	}
+	seats["coordinator"] = "offline"
+	team, err = availablePrototypeTeam(context.Background(), seats, probe, func(string) {})
+	if err == nil || team != nil || !strings.Contains(err.Error(), "coordinator offline") {
+		t.Fatalf("unavailable lead: %v %v", team, err)
+	}
+}
+
+func TestCoordinatorBrowserPreflightStopsBeforeWorker(t *testing.T) {
+	session := prototypeSession{dir: t.TempDir(), team: map[string]string{"coordinator": "lead", "implementer": "worker"},
+		note:         func(string) {},
+		browserReady: func(context.Context) error { return errors.New("namespace denied") },
+		call: func(_ context.Context, role config.Role, _, _ string) (string, error) {
+			if role != config.RoleCoordinator {
+				t.Fatalf("started %s with an unavailable browser", role)
+			}
+			return decisionJSON("build", "worker", "Add a control"), nil
+		},
+	}
+	if got := session.iterate(context.Background()); !strings.Contains(got, "namespace denied") {
+		t.Fatal(got)
+	}
+}
+
 func TestProjectStartCoordinatorKeepsBriefAndFeedbackOnSameRun(t *testing.T) {
 	s := serviceWithDucklings(t, "lead", "local")
-	s.cfg.Defaults.RolePins = map[string][]string{"coordinator": {"lead"}, "implementer": {"local"}}
+	s.cfg.Defaults.RolePins = map[string][]string{"coordinator": {"local"}, "implementer": {"local"}}
 	fake := s.providers["fake"].(*provider.Fake)
 	fake.ScriptFunc = func(req provider.ChatRequest, _ int) *provider.ChatResponse {
 		return &provider.ChatResponse{Choices: []provider.Choice{{FinishReason: provider.FinishStop, Message: provider.Message{Role: "assistant", Content: decisionJSON("ask", "", "Which control scheme?")}}}}
 	}
-	res, err := s.ProjectStart(context.Background(), ProjectStartRequest{Path: t.TempDir(), Name: "Pilot", Brief: "Play in one minute", Coordinate: true, GitName: "Pilot", GitEmail: "pilot@example.com"})
+	res, err := s.ProjectStart(context.Background(), ProjectStartRequest{Path: t.TempDir(), Name: "Pilot", Brief: "Play in one minute", Coordinate: true, Coordinator: "lead", GitName: "Pilot", GitEmail: "pilot@example.com"})
 	if err != nil || res.RunID == "" {
 		t.Fatalf("start: %+v %v", res, err)
 	}

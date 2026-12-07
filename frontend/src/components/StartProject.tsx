@@ -42,6 +42,16 @@ export function StartProject({
 }) {
   const [brief, setBrief] = useState("");
   const [coordinate, setCoordinate] = useState(false);
+  const [coordinator, setCoordinator] = useState("");
+  const [models, setModels] = useState<string[]>([]);
+  const [modelError, setModelError] = useState("");
+  useEffect(() => {
+    if (!coordinate) return;
+    let live = true;
+    client.ducklings().then(items => { if (live) { setModels(items.map(model => model.id)); setModelError(""); } })
+      .catch(e => { if (live) setModelError(String(e)); });
+    return () => { live = false; };
+  }, [client, coordinate]);
   const [name, setName] = useState("");
   const [path, setPath] = useState("");
   const [refsText, setRefsText] = useState("");
@@ -87,7 +97,7 @@ export function StartProject({
         name: name.trim(),
         brief: brief.trim(),
         ...(path.trim() ? { path: path.trim() } : {}),
-        ...(coordinate ? { coordinate: true } : {}),
+        ...(coordinate ? { coordinate: true, ...(coordinator ? { coordinator } : {}) } : {}),
         ...(!coordinate && refs.length ? { refs: stageRefs(refs, scopeRefs) } : {}),
         ...(!coordinate && preset ? { preset } : {}),
         ...(needIdentity ? { git_name: gitName.trim(), git_email: gitEmail.trim() } : {}),
@@ -129,6 +139,15 @@ export function StartProject({
         <input type="checkbox" checked={coordinate} onChange={(e) => setCoordinate(e.target.checked)} />
         Delegate a browser prototype to the coordinator
       </label>
+
+      {coordinate && <label className="block space-y-1 text-sm">
+        Project coordinator
+        <select className={field} value={coordinator} onChange={e => setCoordinator(e.target.value)}>
+          <option value="">Use the global coordinator</option>
+          {models.map(id => <option key={id} value={id}>{id}</option>)}
+        </select>
+        {modelError && <span role="alert">{modelError}</span>}
+      </label>}
 
       {!coordinate && presets.length > 0 && (
         <fieldset className="space-y-1" data-testid="start-presets">

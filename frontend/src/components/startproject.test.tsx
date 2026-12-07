@@ -24,6 +24,21 @@ describe("StartProject", () => {
     });
   });
 
+  it("assigns a project coordinator while creating the first project", async () => {
+    const projectStart = vi.fn().mockResolvedValue(started);
+    const ducklings = vi.fn().mockResolvedValue([{ id: "lead" }]);
+    render(<StartProject client={{ projectStart, ducklings } as unknown as EngineClient} onStarted={vi.fn()} />);
+    fireEvent.change(screen.getByTestId("start-name"), { target: { value: "Game" } });
+    fireEvent.change(screen.getByTestId("start-brief"), { target: { value: "Build a game" } });
+    fireEvent.click(screen.getByLabelText("Delegate a browser prototype to the coordinator"));
+    await screen.findByRole("option", { name: "lead" });
+    fireEvent.change(screen.getByLabelText("Project coordinator"), { target: { value: "lead" } });
+    fireEvent.click(screen.getByTestId("start-submit"));
+    await waitFor(() => expect(projectStart).toHaveBeenCalledWith({
+      name: "Game", brief: "Build a game", coordinate: true, coordinator: "lead",
+    }));
+  });
+
   // B-520: a guidebook the person marks as scope is sent with its role;
   // the rest stay plain (background) paths.
   it("sends a reference marked scope with its role", async () => {

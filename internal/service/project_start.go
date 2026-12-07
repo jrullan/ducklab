@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/jrullan/ducklab/internal/artifact"
+	"github.com/jrullan/ducklab/internal/config"
 	"github.com/jrullan/ducklab/internal/vcs"
 )
 
@@ -32,7 +33,8 @@ type ProjectStartRequest struct {
 	// Brief is what to build. Empty starts the intake as an interview.
 	Brief string `json:"brief"`
 	// Coordinate starts a delegated browser prototype session from the brief.
-	Coordinate bool `json:"coordinate,omitempty"`
+	Coordinate  bool   `json:"coordinate,omitempty"`
+	Coordinator string `json:"coordinator,omitempty"`
 	// Refs are reference documents or images (B-457). Each is a plain path
 	// (background) or {"path", "role": "scope"} when it describes the product
 	// the brief asks to build (B-520).
@@ -129,6 +131,14 @@ func (s *Service) ProjectStart(ctx context.Context, req ProjectStartRequest) (*P
 	if name == "" {
 		return nil, fmt.Errorf("a project name is required")
 	}
+	if req.Coordinator != "" {
+		if !req.Coordinate {
+			return nil, fmt.Errorf("select coordinated prototype to assign a coordinator")
+		}
+		if _, err := s.ducklings.Get(config.DucklingID(req.Coordinator)); err != nil {
+			return nil, err
+		}
+	}
 	if req.Coordinate {
 		if strings.TrimSpace(req.Brief) == "" {
 			return nil, fmt.Errorf("a coordinator session needs a brief")
@@ -184,6 +194,12 @@ func (s *Service) ProjectStart(ctx context.Context, req ProjectStartRequest) (*P
 		return nil, err
 	}
 	out := &ProjectStartResult{Project: project}
+	if req.Coordinator != "" {
+		if _, err := s.RosterSetManyMode(ctx, project.ID, "common", "coordinator", []string{req.Coordinator}); err != nil {
+			out.IntakeError = err.Error()
+			return out, nil
+		}
+	}
 	refs := append([]StageRef(nil), req.Refs...)
 	setup := "project setup"
 	if preset.ID != "" {

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,6 +18,7 @@ import (
 	"github.com/jrullan/ducklab/internal/artifact"
 	"github.com/jrullan/ducklab/internal/budget"
 	"github.com/jrullan/ducklab/internal/config"
+	"github.com/jrullan/ducklab/internal/provider"
 	"github.com/jrullan/ducklab/internal/runlog"
 	"github.com/jrullan/ducklab/internal/tools"
 	"github.com/jrullan/ducklab/internal/xplat"
@@ -108,12 +110,13 @@ func (s *Service) RunPrototype(id string) (Prototype, error) {
 // Only the browser verifier can advance the checkpoint. Model replies and
 // failed revisions remain in the run record without replacing a playable build.
 type prototypeSession struct {
-	call  func(context.Context, config.Role, string, string) (string, error)
-	check func(context.Context, Prototype) error
-	note  func(string)
-	dir   string
-	brief string
-	team  map[string]string
+	call         func(context.Context, config.Role, string, string) (string, error)
+	check        func(context.Context, Prototype) error
+	browserReady func(context.Context) error
+	note         func(string)
+	dir          string
+	brief        string
+	team         map[string]string
 }
 
 func unfence(text string) string {
@@ -171,6 +174,12 @@ Choose a check for a meaningful behavior. Another action is {"action":"deliver",
 		if !teamHas(p.team, decision.Worker) || !decision.Check.valid() {
 			history += "\nSelect a seated worker and supply a target, observable and expected change."
 			continue
+		}
+		if p.browserReady != nil {
+			if err := p.browserReady(ctx); err != nil {
+				return "Browser preflight failed before implementation: " + err.Error()
+			}
+			p.browserReady = nil
 		}
 		checkJSON, _ := json.Marshal(decision.Check)
 		instruction := "Produce a complete self-contained HTML document with inline CSS and JS. Browser network requests are disabled. The coordinator delegated: " + decision.Instruction + "\nOwner context:\n" + p.brief + "\nRequired interaction: " + string(checkJSON) + "\nPreserve previous interactions: " + string(checks) + "\nCurrent verified document:\n" + best.HTML
@@ -301,8 +310,29 @@ func (s *Service) coordinatePrototype(parent context.Context, rs *runState, cfg 
 		}
 		return out.Text, nil
 	}
-	session := prototypeSession{dir: rs.runDir, brief: brief.String(), team: run.Roster, call: call, note: note, check: verifyPrototype}
-	result := session.iterate(ctx)
+	result := ""
+	seats, err := s.prototypeTeam(run.ProjectID)
+	if err == nil {
+		seats, err = availablePrototypeTeam(ctx, seats, func(ctx context.Context, id string) error {
+			return s.probePrototypeModel(ctx, id, run.ID, tracker)
+		}, note)
+		recordSpend(rs, tracker)
+		s.publishSpend(rs, tracker)
+	}
+	if err != nil {
+		result = "Roster preflight: " + err.Error()
+	} else {
+		rs.wmu.Lock()
+		rs.run.Roster = seats
+		rs.writer.WriteState()
+		rs.wmu.Unlock()
+		run = rs.snapshotRun()
+		session := prototypeSession{
+			dir: rs.runDir, brief: brief.String(), team: seats, call: call, note: note, check: verifyPrototype,
+			browserReady: func(ctx context.Context) error { return verifyPrototype(ctx, Prototype{}) },
+		}
+		result = session.iterate(ctx)
+	}
 	rs.wmu.Lock()
 	defer rs.wmu.Unlock()
 	if parent.Err() != nil || rs.run.Status != "running" {
@@ -356,4 +386,92 @@ func verifyPrototype(ctx context.Context, p Prototype) error {
 		return fmt.Errorf("browser check: %s (%w)", msg, err)
 	}
 	return nil
+}
+
+// Check the selected model and its pinned provider route with a small chat.
+// A provider's model catalog can remain reachable while inference is offline.
+func (s *Service) probePrototypeModel(ctx context.Context, id, runID string, tracker *budget.Tracker) error {
+	model := config.DucklingID(id)
+	d, err := s.ducklings.Get(model)
+	if err != nil {
+		return err
+	}
+	p, err := s.ducklings.Provider(model)
+	if err != nil {
+		return err
+	}
+	if reason, over := tracker.Check(); over {
+		return errors.New(reason)
+	}
+	timeout, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	pid := string(d.Provider)
+	if err = s.queue.acquireProvider(timeout, s, pid, runID); err != nil {
+		return err
+	}
+	defer s.queue.releaseProvider(pid, runID)
+	limit := 16
+	if reason, over := tracker.WouldExceed(16, limit, d.Cost.InputPerMTok, d.Cost.OutputPerMTok); over {
+		return fmt.Errorf("%s", reason)
+	}
+	resp, err := p.Chat(timeout, provider.ChatRequest{Model: d.Model, MaxTokens: &limit, Messages: []provider.Message{{Role: "user", Content: "Reply OK."}}})
+	if err == nil {
+		calc := provider.CostCalculator{InputPerMTok: d.Cost.InputPerMTok, OutputPerMTok: d.Cost.OutputPerMTok}
+		tracker.Record(resp.Usage.PromptTokens, resp.Usage.CompletionTokens, calc.Cost(resp.Usage))
+		if len(resp.Choices) == 0 {
+			err = errors.New("empty response from model")
+		}
+	}
+	s.ducklings.RecordProviderResult(model, err)
+	return err
+}
+
+// Return only verified seats. Keep the user's chosen lead and prefer other
+// seated implementers before asking the lead to implement a slice itself.
+func availablePrototypeTeam(ctx context.Context, seats map[string]string, probe func(context.Context, string) error, note func(string)) (map[string]string, error) {
+	roles := slices.Sorted(maps.Keys(seats))
+	online := map[string]bool{}
+	var available []string
+	for _, role := range roles {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		id := seats[role]
+		if _, seen := online[id]; seen {
+			continue
+		}
+		err := probe(ctx, id)
+		online[id] = err == nil
+		if err != nil {
+			note("Unavailable: " + id + " (" + firstN(err.Error(), 320) + ")")
+			continue
+		}
+		available = append(available, id)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if len(available) == 0 {
+		return nil, errors.New("no seated models responded. Check the provider or change the project Roster, then retry in this conversation")
+	}
+	note("Available models: " + strings.Join(available, ", "))
+	if !online[seats["coordinator"]] {
+		return nil, fmt.Errorf("coordinator %s is unavailable. Choose an available coordinator in the project Roster or restore its endpoint, then send feedback to retry", seats["coordinator"])
+	}
+	team := map[string]string{"coordinator": seats["coordinator"]}
+	for _, role := range roles {
+		if online[seats[role]] {
+			team[role] = seats[role]
+		}
+	}
+	if team["implementer"] == "" {
+		team["implementer"] = team["coordinator"]
+		for _, role := range roles {
+			if role != "coordinator" && online[seats[role]] {
+				team["implementer"] = seats[role]
+				break
+			}
+		}
+	}
+	return team, nil
 }

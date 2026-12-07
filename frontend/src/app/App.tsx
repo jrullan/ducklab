@@ -684,7 +684,7 @@ export function App() {
             <NoProject />
           ))}
         {route.name === "ducklings" && client && <Ducklings client={client} projectId={projectId} />}
-        {route.name === "flock" && (client && projectId ? (
+        {route.name === "flock" && (client ? (
           <div className="h-full min-h-0 p-4">
             <Roster client={client} projectId={projectId} projectName={projects.find((p) => p.id === projectId)?.name} />
           </div>

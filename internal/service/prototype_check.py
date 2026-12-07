@@ -1,5 +1,6 @@
 """Engine-owned interaction runner. Input is data: HTML and declarative checks."""
 import json
+import re
 import sys
 
 try:
@@ -37,13 +38,37 @@ def verify(browser, candidate):
                 raise ValueError(errors[0])
 
 
+def launch_error(error):
+    log = str(error)
+    match = re.search(r"<launching> (.*?) --", log)
+    executable = f" ({match[1]})" if match else ""
+    for line in log.splitlines():
+        if "Executable doesn't exist" in line:
+            return f"{line.strip()}. Run python3 -m playwright install chromium for the engine user."
+    for line in log.splitlines():
+        if any(marker in line.lower() for marker in (
+            "no usable sandbox", "failed to move to new namespace", "operation not permitted",
+            "permission denied", "error while loading shared libraries", "fatal:",
+        )):
+            detail = line.split("[err] ", 1)[-1].strip()
+            return f"Sandboxed Chromium failed{executable}. {detail[:400]}"
+    return f"Sandboxed Chromium failed{executable}. {log.splitlines()[0] if log else 'Unknown launch error'}"
+
+
 def main():
     candidate = json.load(sys.stdin)
     with sync_playwright() as playwright:
         try:
             browser = playwright.chromium.launch(chromium_sandbox=True)
+            if not candidate["checks"]:
+                with browser.new_context(offline=True, service_workers="block") as context:
+                    page = context.new_page()
+                    page.set_content("<p>Ready</p>")
+                    expect(page.get_by_text("Ready")).to_be_visible(timeout=3000)
+                browser.close()
+                return 0
         except Exception as error:
-            print("Chromium could not start with its sandbox enabled.", str(error).splitlines()[0])
+            print(launch_error(error))
             return 2
         try:
             verify(browser, candidate)

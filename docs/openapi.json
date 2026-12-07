@@ -3983,6 +3983,9 @@
           "coordinate": {
             "type": "boolean"
           },
+          "coordinator": {
+            "type": "string"
+          },
           "git_email": {
             "type": "string"
           },
