@@ -1,4 +1,5 @@
-import type { EngineClient, Project } from "../api/client";
+import type { EngineClient, Project, Run } from "../api/client";
+import { coordinatorStatus } from "./Coordinator";
 import { StatusChip } from "./StatusChip";
 import { AppControl } from "./AppControl";
 import { routeHref, type Route } from "../app/routes";
@@ -24,6 +25,7 @@ export function Sidebar({
   project,
   projects,
   projectId,
+  coordinator,
   onProject,
   client,
   waitingCount,
@@ -37,6 +39,7 @@ export function Sidebar({
   project?: Project;
   projects: Project[];
   projectId: string;
+  coordinator?: Run;
   onProject: (id: string) => void;
   client: EngineClient | null;
   waitingCount: number;
@@ -47,7 +50,7 @@ export function Sidebar({
   const paneOpen = useConsultant((s) => s.open);
   // Conversations waiting for the person's reply: worth a mark on the door
   // while the pane is hidden.
-  const waitingChats = useRuns((s) => Object.values(s.runs).filter((r) => r.stage === "chat" && r.status === "paused" && r.pending_kind === "chat").length);
+  const waitingChats = useRuns((s) => Object.values(s.runs).filter((r) => r.stage === "chat" && !r.roster?.coordinator && r.status === "paused" && r.pending_kind === "chat").length);
   // Settings is one door; its rooms are deliberately owned by the category
   // menu inside the Settings view, not by a sidebar subnav.
   const hasSettings = configMembers.includes("settings");
@@ -72,6 +75,11 @@ export function Sidebar({
         </a>
       </div>
       <nav className="mt-4 flex flex-col gap-1" aria-label="Primary navigation">
+        {projectId && <a href={routeHref({ name: "coordinator" })} aria-current={route.name === "coordinator" ? "page" : undefined}
+          className="mb-2 block rounded border border-hairline bg-surface px-3 py-2 hover:bg-surface2" data-testid="nav-coordinator">
+          <span className="block font-medium">Coordinator</span>
+          {coordinator && <span className="block text-xs text-ink-secondary">{coordinatorStatus(coordinator)}</span>}
+        </a>}
         {zones.map((z) => {
           const rooms = z.label === "Config" ? undefined : subnav[z.label];
           return <div key={z.label}>

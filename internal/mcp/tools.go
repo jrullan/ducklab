@@ -185,14 +185,16 @@ func toolList() []map[string]interface{} {
 				"When the person says a document describes what to BUILD (\"implement this guide\", \"match the manual\"), pass that path in `scope_refs` instead of `refs`. " +
 				"If it answers git_identity_required, ask the person for the name and email to record in THIS project's git config and call again with git_name and git_email.",
 			"inputSchema": obj(map[string]interface{}{
-				"name":       str("project name"),
-				"brief":      str("what to build, in the person's words (empty starts an interview)"),
-				"path":       str("absolute folder (optional; default ~/Ducklab/<name>)"),
-				"refs":       map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "string"}, "description": "BACKGROUND reference documents or images: context only — they never add requirements"},
-				"scope_refs": scopeRefsProp(),
-				"git_name":   str("git user.name for this project only, when asked"),
-				"git_email":  str("git user.email for this project only, when asked"),
-				"preset":     str("optional kind of project: web-page (one self-contained index.html served locally) or web-app (several files, no build step)"),
+				"name":        str("project name"),
+				"coordinator": str("optional registered coordinator model for this new project"),
+				"coordinate":  map[string]interface{}{"type": "boolean", "description": "Delegate a self-contained browser prototype to the project coordinator using a text brief."},
+				"brief":       str("what to build, in the person's words (empty starts an interview)"),
+				"path":        str("absolute folder (optional; default ~/Ducklab/<name>)"),
+				"refs":        map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "string"}, "description": "BACKGROUND reference documents or images: context only — they never add requirements"},
+				"scope_refs":  scopeRefsProp(),
+				"git_name":    str("git user.name for this project only, when asked"),
+				"git_email":   str("git user.email for this project only, when asked"),
+				"preset":      str("optional kind of project: web-page (one self-contained index.html served locally) or web-app (several files, no build step)"),
 			}, "name"),
 		},
 		{
@@ -780,6 +782,12 @@ func (s *Server) call(name string, raw json.RawMessage) (map[string]interface{},
 		req := map[string]interface{}{
 			"name": a.str("name"), "brief": a.str("brief"), "path": a.str("path"),
 			"git_name": a.str("git_name"), "git_email": a.str("git_email"), "preset": a.str("preset"),
+		}
+		if a.bool("coordinate") {
+			req["coordinate"] = true
+			if id := a.str("coordinator"); id != "" {
+				req["coordinator"] = id
+			}
 		}
 		if refs := stageRefsArg(a); len(refs) > 0 {
 			req["refs"] = refs

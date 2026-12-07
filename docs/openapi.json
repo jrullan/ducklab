@@ -3980,6 +3980,12 @@
           "brief": {
             "type": "string"
           },
+          "coordinate": {
+            "type": "boolean"
+          },
+          "coordinator": {
+            "type": "string"
+          },
           "git_email": {
             "type": "string"
           },
@@ -4022,6 +4028,66 @@
         },
         "required": [
           "project"
+        ],
+        "type": "object"
+      },
+      "ServicePrototype": {
+        "properties": {
+          "checks": {
+            "items": {
+              "$ref": "#/components/schemas/ServicePrototypeCheck"
+            },
+            "type": "array"
+          },
+          "html": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "checks",
+          "html"
+        ],
+        "type": "object"
+      },
+      "ServicePrototypeCheck": {
+        "properties": {
+          "expected": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          },
+          "observe": {
+            "type": "string"
+          },
+          "setup": {
+            "items": {
+              "$ref": "#/components/schemas/ServicePrototypeInput"
+            },
+            "type": "array"
+          },
+          "target": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "expected",
+          "observe",
+          "target"
+        ],
+        "type": "object"
+      },
+      "ServicePrototypeInput": {
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "target"
         ],
         "type": "object"
       },
@@ -10306,6 +10372,42 @@
           }
         ],
         "summary": "Recorded model calls, redacted"
+      }
+    },
+    "/v1/runs/{id}/prototype": {
+      "get": {
+        "operationId": "RunPrototype",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServicePrototype"
+                }
+              }
+            },
+            "description": "ok"
+          },
+          "401": {
+            "description": "missing or invalid credentials"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "The last browser-verified prototype in this coordinator session"
       }
     },
     "/v1/runs/{id}/reject": {

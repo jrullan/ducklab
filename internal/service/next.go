@@ -41,6 +41,9 @@ func runNext(r *runlog.Run) []string {
 		}
 		return nil
 	}
+	if r.Status == "failed" && coordinatorInterrupted(r) {
+		return []string{"resume"}
+	}
 	switch r.Status {
 	case "running", "queued":
 		return []string{"abort"}
@@ -53,6 +56,9 @@ func runNext(r *runlog.Run) []string {
 			// answered, not continued.
 			return []string{"resume", "abort"}
 		case "chat":
+			if coordinatorInterrupted(r) {
+				return []string{"resume", "reply", "end", "abort"}
+			}
 			// The conversation waits for the person's next message — or its
 			// proper ending, which is "we are done here", not an abort.
 			return []string{"reply", "end", "abort"}

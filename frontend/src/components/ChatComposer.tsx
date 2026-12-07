@@ -34,7 +34,8 @@ export function ChatComposer({
   // The consultant SEAT, not the roster's first entry: a chat run's roster has
   // one seat today, but reading position 0 is how a different seat ends up
   // deciding whether "Add image" works.
-  const consultantId = run.roster?.consultant ?? "";
+  const coordinator = run.roster?.coordinator;
+  const consultantId = coordinator ?? run.roster?.consultant ?? "";
   const consultant = ducklings.find((d) => d.id === consultantId);
   const blind = knownBlind(consultant);
   const canSee = canSeeImages(consultant);
@@ -73,9 +74,9 @@ export function ChatComposer({
       className={className}
       data-testid="chat-reply"
       onDragOver={draft.onDragOver}
-      onDrop={(e) => { draft.onDrop(e); setTriedToAttach(true); }}
+      onDrop={(e) => { if (coordinator) { e.preventDefault(); return; } draft.onDrop(e); setTriedToAttach(true); }}
     >
-      <div className="mb-2 flex flex-wrap items-start gap-2 text-xs">
+      {coordinator ? <p className="mb-2 text-xs text-ink-secondary">Project coordinator · {coordinator}</p> : <div className="mb-2 flex flex-wrap items-start gap-2 text-xs">
         <span className="pt-0.5 text-ink-muted">Talking to</span>
         <div className="min-w-[12rem] flex-1">
           <ConsultantPicker
@@ -88,15 +89,15 @@ export function ChatComposer({
             title={waiting ? "Switch ducklings: the next reply comes from the one you pick, with the whole conversation so far" : switchWhy}
           />
         </div>
-      </div>
-      <VisionNote duckling={consultant} id={consultantId} />
+      </div>}
+      {!coordinator && <VisionNote duckling={consultant} id={consultantId} />}
       <div className="flex flex-wrap items-start gap-2">
         <textarea
           aria-label="chat message"
           data-testid="chat-message"
           value={message}
           onChange={(e) => setMessage(e.target.value)}
-          onPaste={(e) => { const pastedImage = Array.from(e.clipboardData?.files ?? []).some((file) => file.type.startsWith("image/")); draft.onPaste(e); if (pastedImage) setTriedToAttach(true); }}
+          onPaste={(e) => { if (coordinator) return; const pastedImage = Array.from(e.clipboardData?.files ?? []).some((file) => file.type.startsWith("image/")); draft.onPaste(e); if (pastedImage) setTriedToAttach(true); }}
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey) {
               e.preventDefault();
@@ -105,10 +106,10 @@ export function ChatComposer({
           }}
           rows={2}
           disabled={!waiting}
-          placeholder={waiting ? "your reply… (Enter to send; paste or drop a screenshot)" : "the consultant is thinking…"}
+          placeholder={coordinator ? (waiting ? "Feedback for the next iteration…" : "The coordinator is working…") : waiting ? "your reply… (Enter to send; paste or drop a screenshot)" : "the consultant is thinking…"}
           className="min-w-[12rem] flex-1 rounded border border-hairline bg-surface2 px-2 py-1 disabled:opacity-60"
         />
-        <input ref={imageInput} type="file" accept="image/*" multiple data-testid="chat-image" className="hidden" onChange={(e) => { draft.add(Array.from(e.target.files ?? [])); setTriedToAttach(true); e.currentTarget.value = ""; }} />
+        {!coordinator && <><input ref={imageInput} type="file" accept="image/*" multiple data-testid="chat-image" className="hidden" onChange={(e) => { draft.add(Array.from(e.target.files ?? [])); setTriedToAttach(true); e.currentTarget.value = ""; }} />
         <button
           type="button"
           data-testid="chat-add-image"
@@ -123,7 +124,7 @@ export function ChatComposer({
           className="rounded border border-hairline px-2 py-1 text-sm disabled:opacity-40"
         >
           Add image
-        </button>
+        </button></>}
         <button
           type="button"
           data-testid="chat-send"

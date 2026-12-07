@@ -1351,6 +1351,7 @@ export function touchesTests(files: readonly DiffFile[]): boolean {
  * with no text: invisible, unclickable, and the only runs that ever pause at a
  * human gate. */
 export function runLabel(run: {
+  roster?: Record<string, string>;
   task_id?: string;
   stage?: string;
   subject?: string;
@@ -1361,6 +1362,7 @@ export function runLabel(run: {
   // which phase they were looking at — nor notice when a relaunch quietly
   // became build-only.
   const stage = run.stage || "";
+  if (stage === "chat" && run.roster?.coordinator) return `Coordinator · ${run.roster.coordinator}`;
   if (run.task_id) return stage ? `${stage} · ${run.task_id}` : run.task_id;
   // A taskless run may still have a subject — the bug a triage read. Every
   // triage row said "triage" and telling two apart meant opening both.

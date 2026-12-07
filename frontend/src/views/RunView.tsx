@@ -19,6 +19,7 @@ import { StatusChip } from "../components/StatusChip";
 import { QuestionOptions } from "../components/QuestionOptions";
 import { RemoveTask } from "../components/RemoveTask";
 import { ChatAbout } from "../components/ChatAbout";
+import { CoordinatorPreview, coordinatorStatus } from "../components/Coordinator";
 import { ChatComposer } from "../components/ChatComposer";
 import { useConsultant } from "../store/consultant";
 import { DecisionCard } from "../components/DecisionCard";
@@ -299,6 +300,8 @@ export function RunView({ runId, client }: { runId: string; client: EngineClient
   // was ASKED must be reachable from anywhere in a long transcript without
   // scrolling back, and must not spend the viewport on itself when it is not
   // being read.
+  const [resumingCoordinator, setResumingCoordinator] = useState(false);
+  const [coordinatorRecord, setCoordinatorRecord] = useState("");
   const [taskOpen, setTaskOpen] = useState(false);
   const tabPanelRef = useRef<HTMLDivElement | null>(null);
   // Explicit expand/collapse choices per turn identity. Held HERE
@@ -1331,6 +1334,42 @@ export function RunView({ runId, client }: { runId: string; client: EngineClient
   const jumpTo = (testId: string) => {
     document.querySelector<HTMLElement>(`[data-testid="${testId}"]`)?.scrollIntoView?.({ behavior: "smooth", block: "start" });
   };
+  const coordinated = run.stage === "chat" && !!run.roster?.coordinator;
+  if (coordinated && coordinatorRecord !== run.id) {
+    const plan = events.filter(e => e.type === "message" && e.data?.plan_path).at(-1);
+    const latest = events.filter(e => e.type === "message" && e.data?.role === "coordinator" && !e.data?.plan_path).at(-1);
+    return <main className="mx-auto max-w-5xl space-y-3 p-4" data-testid="coordinator-session">
+      <header className="flex items-center justify-between">
+        <div><h2 className="text-lg font-medium">Project coordinator</h2>
+          <p role="status" className="text-sm font-semibold">{coordinatorStatus(run, events)}</p>
+          <p className="text-xs text-ink-secondary">Coordinator · {run.roster?.coordinator}
+            {"  ·  Implementers · "}{Array.from(new Set(Object.entries(run.roster ?? {}).filter(([role]) => role.startsWith("implementer")).map(([, id]) => id))).join(", ") || "Pending"}</p>
+        </div>
+        <button type="button" onClick={() => setCoordinatorRecord(run.id)} className="text-sm underline">Run details</button>
+      </header>
+      {run.next?.includes("resume") && <button type="button" disabled={resumingCoordinator} className="rounded border border-hairline px-3 py-1 text-sm" onClick={async () => {
+        setResumingCoordinator(true);
+        setActionError(null);
+        try {
+          useRuns.getState().setRun(await client.runResume(run.id));
+        } catch (e) {
+          setActionError(e instanceof Error ? e.message : String(e));
+        } finally {
+          setResumingCoordinator(false);
+        }
+      }}>{resumingCoordinator ? "Resuming…" : "Resume coordinator"}</button>}
+      {actionError && <p role="alert" className="text-sm text-critical">{actionError}</p>}
+      {plan && <details className="rounded border border-hairline p-3">
+        <summary className="cursor-pointer text-sm font-medium">Project implementation plan</summary>
+        <p className="mt-2 text-xs text-ink-muted">{String(plan.data?.plan_path)}</p>
+        <pre className="mt-2 whitespace-pre-wrap text-sm">{String(plan.data?.content ?? "")}</pre>
+      </details>}
+      <CoordinatorPreview client={client} run={run} />
+      {latest && <p className="whitespace-pre-wrap text-sm">{String(latest.data?.content ?? "")}</p>}
+      {run.failure && <p role="alert" className="text-sm text-critical">{run.failure}</p>}
+      {chatLive && <ChatComposer client={client} run={run} ducklings={fleet} waiting={run.status === "paused" && run.pending_kind === "chat"} />}
+    </main>;
+  }
   return (
     <div ref={runContainerRef} data-testid="run-view">
       {/* Pinned while the transcript scrolls: the header is the run's
@@ -1340,6 +1379,7 @@ export function RunView({ runId, client }: { runId: string; client: EngineClient
           abort without scrolling back up. Opaque so the lanes pass under
           it, not through it. */}
       <header className="sticky top-0 z-20 border-b border-hairline bg-page px-4 py-3">
+        {coordinated && <button type="button" onClick={() => setCoordinatorRecord("")} className="mb-2 text-sm underline">Back to prototype</button>}
         {documentChat && documentStage && <a data-testid="chat-document-return" href={routeHref({ name: "cycle", stage: documentStage, section: documentChat })} className="mb-2 inline-block text-xs font-medium text-ink-muted underline hover:text-ink">← Back to {documentChat}</a>}
         <div className="flex flex-wrap items-center gap-3">
         {/* A run with no task showed nothing at all: the header of a triage or

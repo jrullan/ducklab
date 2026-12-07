@@ -329,6 +329,8 @@ export const useRuns = create<RunsState>((set, get) => ({
             task_id: String(e.data?.task_id ?? ""),
             status: "running",
             verdict: "",
+            ...(e.data?.about === "coordinator " && typeof e.data?.duckling === "string" ?
+              { roster: { coordinator: e.data.duckling } } : {}),
             // The engine's own stamp when the event carries it; otherwise the
             // bus timestamp NORMALIZED to UTC-Z — it arrives with a local
             // offset, and a lexical sort against UTC-Z strings buried the
@@ -357,7 +359,10 @@ export const useRuns = create<RunsState>((set, get) => ({
           // pending payload is what makes App hydrate the run from the engine.
           const { next: _next, pending_data: _pendingData, pending_since: _pendingSince, ...waiting } = run;
           runs = { ...runs, [runId]: { ...waiting, status: "paused", pending_kind: String(e.data?.kind ?? "") } };
-        } else if (e.type === "human" && run.status === "paused" && String(e.data?.resolution ?? "") !== "plan_revision") {
+        } else if (e.type === "message" && e.data?.role === "coordinator" && e.data?.roster && typeof e.data.roster === "object") {
+          runs = { ...runs, [runId]: { ...run, roster: e.data.roster as Record<string, string> } };
+        } else if (run.status === "paused" && ((e.type === "human" && String(e.data?.resolution ?? "") !== "plan_revision")
+          || (e.type === "message" && e.data?.role === "human" && run.stage === "chat" && run.pending_kind === "chat"))) {
           // Answering a human gate resumes the run. A plan-revision answer is
           // terminal routing, not a resume; its following run_end owns status.
           // Remove every pending
@@ -366,13 +371,13 @@ export const useRuns = create<RunsState>((set, get) => ({
           // already working again.
           const { pending_kind: _pendingKind, pending_since: _pendingSince, pending_data: _pendingData, next: _next, ...resumed } = run;
           runs = { ...runs, [runId]: { ...resumed, status: "running" } };
-        } else if (e.type === "checkpoint" && String((e.data as { reason?: string })?.reason ?? "") === "resume" && run.status === "paused") {
+        } else if (e.type === "checkpoint" && String((e.data as { reason?: string })?.reason ?? "") === "resume" && (run.status === "paused" || (run.roster?.coordinator && run.verdict === "ABORTED"))) {
           // Resume's own checkpoint. The engine clears the record it holds;
           // without this branch the store's copy stayed paused with
           // next=[resume, abort], and the "Waiting for your decision" card —
           // and Now's inbox count — outlived the click that answered them.
           const { pending_kind: _pk, pending_since: _ps, pending_data: _pd, next: _n, failure: _f, ...resumed } = run;
-          runs = { ...runs, [runId]: { ...resumed, status: "running" } };
+          runs = { ...runs, [runId]: { ...resumed, status: "running", ...(run.roster?.coordinator ? { verdict: "", ended_at: undefined, resolution: undefined } : {}) } };
         } else if (APPROVAL_EVENTS.has(e.type) && isApprovalRequest(e.data?.request)) {
           // B-530: every approval event carries the whole request as it now
           // stands, so the run's list — and Now's — follows without a
@@ -405,7 +410,8 @@ export const useRuns = create<RunsState>((set, get) => ({
           // event is also authoritative about there being no decision left:
           // retaining the paused record's offers kept the gate card visible
           // after Accept had already completed the run.
-          const status = run.status === "failed" ? "failed" : "done";
+          const stoppedCoordinator = !!run.roster?.coordinator && e.data?.verdict === "ABORTED";
+          const status = run.status === "failed" || stoppedCoordinator ? "failed" : "done";
           const {
             pending_kind: _pendingKind,
             pending_since: _pendingSince,
@@ -413,7 +419,7 @@ export const useRuns = create<RunsState>((set, get) => ({
             next: _next,
             ...finished
           } = run;
-          runs = { ...runs, [runId]: { ...finished, status, verdict: String(e.data?.verdict ?? run.verdict), next: [] } };
+          runs = { ...runs, [runId]: { ...finished, status, verdict: String(e.data?.verdict ?? run.verdict), next: stoppedCoordinator ? ["resume"] : [] } };
         }
       }
 

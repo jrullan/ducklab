@@ -4,6 +4,7 @@
 export type SettingsSection = "ducklings" | "fleet" | "budgets" | "autopilot" | "access" | "remote" | "appearance" | "engine";
 
 export type Route =
+  | { name: "coordinator" }
   | { name: "now" }
   | { name: "bench" }
   | { name: "runs" }
@@ -26,6 +27,8 @@ export function parseRoute(hash: string): Route {
   const [pathWithoutQuery = "", query = ""] = path.split("?");
   const [head, arg, detail] = pathWithoutQuery.split("/");
   switch (head) {
+    case "coordinator":
+      return { name: "coordinator" };
     case "now":
       return { name: "now" };
     // Overview was absorbed by the inbox (docs/ux-evaluation.md phase 3); the
@@ -102,6 +105,8 @@ export function routeHref(route: Route): string {
       return "#/flock";
     case "skills":
       return "#/skills";
+    case "coordinator":
+      return "#/coordinator";
     case "now":
       return "#/now";
     case "bench":

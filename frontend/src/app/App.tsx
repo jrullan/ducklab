@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { EngineClient, type Project, type ProjectStartResult } from "../api/client";
 import { EventSubscriber, type DucklabEvent } from "../api/events";
 import { DeltaBatcher, mergeDeltas } from "../api/batcher";
+import { CoordinatorLauncher, projectCoordinator } from "../components/Coordinator";
 import { useRuns, pendingForHuman, pendingApprovals } from "../store/runs";
 import { makeUnknownRunAdopter } from "../lib/unknownRuns";
 import { interruptions, advisorAutoAnswerInterruptions, deliver, setBadge } from "../lib/attention";
@@ -236,6 +237,7 @@ export function App() {
 
   const connection = useRuns((s) => s.connection);
   const runs = useRuns((s) => s.runs);
+  const coordinator = projectCoordinator(runs, projectId);
   const consultantOpen = useConsultant((s) => s.open);
   useConsultantShortcut();
 
@@ -535,6 +537,7 @@ export function App() {
         project={projects.find((p) => p.id === projectId)}
         projects={projects}
         projectId={projectId}
+        coordinator={coordinator}
         onProject={(id) => { setProjectId(id); localStorage.setItem("ducklab.project", id); }}
         client={client}
         waitingCount={waitingCount}
@@ -609,6 +612,11 @@ export function App() {
         >
         {error && <p className="m-4 text-critical" data-testid="app-error">{error}</p>}
 
+        {route.name === "coordinator" && client && (projectId ? (
+          coordinator ? <RunView key={coordinator.id} runId={coordinator.id} client={client} /> :
+            <section className="mx-auto max-w-3xl p-4"><h1 className="mb-3 text-lg font-medium">Project coordinator</h1>
+              <CoordinatorLauncher key={projectId} client={client} projectId={projectId} expanded /></section>
+        ) : <NoProject />)}
         {route.name === "now" && client && projectId && (
           <Now client={client} projectId={projectId} />
         )}
@@ -684,7 +692,7 @@ export function App() {
             <NoProject />
           ))}
         {route.name === "ducklings" && client && <Ducklings client={client} projectId={projectId} />}
-        {route.name === "flock" && (client && projectId ? (
+        {route.name === "flock" && (client ? (
           <div className="h-full min-h-0 p-4">
             <Roster client={client} projectId={projectId} projectName={projects.find((p) => p.id === projectId)?.name} />
           </div>

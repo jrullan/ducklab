@@ -37,8 +37,7 @@ export function NewProject({ client, onStarted }: { client: EngineClient; onStar
       <div>
         <h2 className="text-xl font-medium text-ink">Start a new project</h2>
         <p className="mt-1 text-sm text-ink-secondary">
-          Describe what you want to build. Ducklab turns it into requirements, a specification and a plan that you
-          approve one at a time. To bring in code that already exists,{" "}
+          Describe what you want to build. Choose a coordinated browser prototype or start with requirements, a specification and a plan. To bring in code that already exists,{" "}
           <a href={routeHref({ name: "projects" })} className="underline">add an existing folder</a> instead.
         </p>
       </div>

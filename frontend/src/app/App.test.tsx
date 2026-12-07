@@ -91,6 +91,17 @@ describe("App browser engine connection", () => {
     expect(screen.getByTestId("first-run-create")).toHaveTextContent("Create your first project");
   });
 
+  it("opens the common roster before the first project exists", async () => {
+    history.replaceState({}, "", "/?engine=http%3A%2F%2Fengine.test&token=t#/flock");
+    localStorage.removeItem("ducklab.project");
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ items: [], entries: [] }))));
+    vi.stubGlobal("EventSource", EventSourceStub);
+    render(<App />);
+    expect(await screen.findByTestId("roster-view")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Project ·/ })).toBeDisabled();
+    expect(screen.getByTestId("roster-tab-common")).toHaveAttribute("aria-selected", "true");
+  });
+
   // The guided start is the door for every new project, not only the first:
   // #/new renders it with projects present, and a started project becomes the
   // selected one and lands on its drafting run.

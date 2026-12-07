@@ -12,7 +12,7 @@ const MODES = ["common", "council", "solo", "pair", "split", "tournament"];
 // One line each, in the spec's own words (05 §4): what the mode is FOR, so a
 // person seating it knows what they are staffing.
 const MODE_BLURB: Record<string, string> = {
-  common: "shared by every mode — the triager classifies bug reports, the consultant advises, the scribe writes release notes",
+  common: "shared by every mode — the coordinator directs prototypes, the triager classifies bug reports, the consultant advises, the scribe writes release notes",
   council: "the artifact modes — intake, spec and plan: an architect drafts, reviewers critique, no code is written",
   solo: "the yardstick — one implementer builds until the gate passes; the advisor is a rubber duck it may consult",
   pair: "driver and navigator — an implementer builds, a reviewer reads each round; the advisor steps in on distress",
@@ -28,7 +28,7 @@ const pinned = (entry: Entry) => entry.source === "project pin" || entry.source 
 const multiSlot = (mode: string, role: string): boolean =>
   (mode === "council" && role === "reviewer") || ((mode === "split" || mode === "tournament") && role === "implementer");
 const columnsFor = (mode: string): string[] | null =>
-  mode === "common" ? ["triager", "consultant", "scribe"] : rolesForMode(mode);
+  mode === "common" ? ["coordinator", "triager", "consultant", "scribe"] : rolesForMode(mode);
 // One grammar for evidence everywhere: "84% · 198 runs · $0.21/run ·
 // coding 68.8". Positive when there is some, one quiet word when there is
 // none — not three negatives in a row. Few runs are said to be few: a 0%
@@ -101,8 +101,9 @@ function CriteriaPanel({ client, onSaved }: { client: EngineClient; onSaved: () 
 }
 
 export function Roster({ client, projectId, projectName }: { client: EngineClient; projectId: string; projectName?: string }) {
-  const [scope, setScope] = useState<"global" | "project">("global");
-  const [activeMode, setActiveMode] = useState("pair");
+  const [requestedScope, setScope] = useState<"global" | "project">("global");
+  const scope = projectId ? requestedScope : "global";
+  const [activeMode, setActiveMode] = useState(projectId ? "pair" : "common");
   const [ducks, setDucks] = useState<Duckling[]>([]);
   const [scorecards, setScorecards] = useState<Scorecard[]>([]);
   const [boards, setBoards] = useState<Record<string, Entry[]>>({});
@@ -198,7 +199,7 @@ export function Roster({ client, projectId, projectName }: { client: EngineClien
     <header className="flex flex-wrap items-start gap-4 border-b border-hairline pb-4">
       <div className="min-w-0 flex-1"><p className="text-xs uppercase tracking-[0.14em] text-ink-muted">Team defaults</p><h1 className="mt-1 text-xl font-semibold">Flock</h1><p className="mt-1 max-w-2xl text-sm text-ink-muted">Choose the default ducklings for each operating mode. Task launches and relaunches can override these seats for an individual run.</p></div>
       <div className="flex rounded border border-hairline bg-surface1 p-1" data-testid="roster-scope" aria-label="Flock scope">
-        <button type="button" className={`rounded px-3 py-1.5 text-sm ${scope === "project" ? "bg-surface2 font-semibold text-ink" : "text-ink-muted"}`} onClick={() => setScope("project")}>Project · {projectName ?? projectId}</button>
+        <button type="button" className={`rounded px-3 py-1.5 text-sm ${scope === "project" ? "bg-surface2 font-semibold text-ink" : "text-ink-muted"}`} disabled={!projectId} onClick={() => setScope("project")}>Project · {projectName ?? projectId}</button>
         <button type="button" className={`rounded px-3 py-1.5 text-sm ${scope === "global" ? "bg-surface2 font-semibold text-ink" : "text-ink-muted"}`} onClick={() => setScope("global")}>Global defaults</button>
       </div>
       <button type="button" className="rounded border border-hairline px-3 py-1.5 text-sm text-ink-muted hover:text-ink" data-testid="roster-criteria-toggle" aria-expanded={criteriaOpen} title="how seats are suggested" onClick={() => setCriteriaOpen((v) => !v)}>{criteriaOpen ? "Hide criteria" : "Suggestion criteria"}</button>

@@ -321,6 +321,23 @@ describe("Ducklings", () => {
     });
   });
 
+  it("edits the reply limit independently of context and refuses malformed counts", async () => {
+    const existing = duckling({ id: "aimax", params: { max_tokens: 8192 }, caps: { native_tools: true, context_tokens: 262144 } });
+    const client = clientWith([existing], [provider({ id: "local" })]);
+    render(<Ducklings client={client} projectId="" />);
+    fireEvent.click(await screen.findByTestId("duckling-edit-aimax"));
+    const output = screen.getByLabelText("Max output tokens per reply");
+    fireEvent.change(output, { target: { value: "131,07" } });
+    expect(screen.getByTestId("duckling-save")).toBeDisabled();
+    expect(client.ducklingSet).not.toHaveBeenCalled();
+    fireEvent.change(output, { target: { value: "131,072" } });
+    fireEvent.click(screen.getByTestId("duckling-save"));
+    await waitFor(() => expect(client.ducklingSet).toHaveBeenCalledWith("aimax", expect.objectContaining({
+      params: expect.objectContaining({ max_tokens: 131072 }),
+      caps: expect.objectContaining({ context_tokens: 262144 }),
+    })));
+  });
+
   // And posting an empty params wiped whatever a hand-edit had put there, so
   // editing a duckling to change its cost silently changed how it generates.
   it("keeps the params it was not asked to change", async () => {

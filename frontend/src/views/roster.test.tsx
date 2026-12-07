@@ -37,6 +37,7 @@ const global: Record<string, Seat[]> = {
     { role: "judge", ducklings: ["judge"], source: "global mode seat" },
   ],
   common: [
+    { role: "coordinator", ducklings: ["lead"], source: "global role fallback" },
     { role: "triager", ducklings: ["triager"], source: "global role fallback" },
     { role: "consultant", ducklings: ["consultant"], source: "global role fallback" },
     { role: "scribe", ducklings: ["scribe"], source: "global role fallback" },
@@ -104,7 +105,7 @@ describe("Roster", () => {
       pair: ["implementer", "advisor", "reviewer"],
       split: ["architect", "implementer", "reviewer"],
       tournament: ["implementer", "judge"],
-      common: ["triager", "consultant", "scribe"],
+      common: ["coordinator", "triager", "consultant", "scribe"],
     };
     for (const [mode, roles] of Object.entries(columns)) {
       const board = screen.getByTestId(`roster-board-${mode}`);

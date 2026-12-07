@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { render, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { RunView } from "./RunView";
 import { useRuns } from "../store/runs";
 import { EngineClient } from "../api/client";
@@ -45,4 +45,33 @@ describe("RunView on a run it did not watch live", () => {
     await waitFor(() => expect(asked).toContain("/v1/runs/r-past"));
     await waitFor(() => expect(useRuns.getState().events["r-past"]?.length).toBe(3));
   });
+});
+
+it("resumes a previously aborted coordinator directly from its prototype", async () => {
+  useRuns.setState({ runs: {}, events: {}, deltas: {}, acceptState: {}, needsResync: false, connection: "open" });
+  const id = "stopped-game";
+  const record = { id, project_id: "game", task_id: "", stage: "chat", roster: { coordinator: "lead" }, mode: "solo", started_at: "2026-12-07T00:00:00Z" };
+  let resumes = 0;
+  const client = new EngineClient({
+    baseUrl: "http://engine", token: "t",
+    fetchFn: async (url, init) => {
+      const path = new URL(String(url)).pathname;
+      const active = { ...record, status: "running", verdict: "", next: ["abort"] };
+      if (path === `/v1/runs/${id}/resume` && init?.method === "POST") {
+        resumes++;
+        return Response.json(active);
+      }
+      if (path === `/v1/runs/${id}`) return Response.json({
+        run: resumes ? active : { ...record, status: "failed", verdict: "ABORTED", next: ["resume"] }, events: [],
+      });
+      if (path.endsWith("/prototype")) return Response.json({ html: "<p>Saved game</p>", checks: [] });
+      return Response.json({});
+    },
+  });
+  render(<RunView runId={id} client={client} />);
+  expect(await screen.findByTitle("Verified prototype")).toBeTruthy();
+  fireEvent.click(await screen.findByRole("button", { name: "Resume coordinator" }));
+  await waitFor(() => expect(useRuns.getState().runs[id]?.status).toBe("running"));
+  expect(resumes).toBe(1);
+  expect(screen.queryByRole("button", { name: "Resume coordinator" })).toBeNull();
 });

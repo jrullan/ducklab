@@ -11,6 +11,7 @@
  */
 import { useEffect, useRef, useState } from "react";
 import type { Bug, Duckling, EngineClient, NextStep, ProjectLifecycle, Run, Task, RosterEntry, TraceError } from "../api/client";
+import { CoordinatorLauncher, coordinatorStatus, projectCoordinator } from "../components/Coordinator";
 import { LifecycleStrip } from "../components/LifecycleStrip";
 import { useRuns, pendingForHuman, pendingApprovals } from "../store/runs";
 import { PendingApprovals } from "../components/ApprovalRequests";
@@ -35,6 +36,7 @@ import { ContextStrip, PageHeader } from "../components/PageShell";
 
 export function Now({ client, projectId }: { client: EngineClient; projectId: string }) {
   const runs = useRuns((s) => s.runs);
+  const coordinator = projectCoordinator(runs, projectId);
   const spend = useRuns((s) => s.spend);
   const acceptState = useRuns((s) => s.acceptState);
 
@@ -258,6 +260,10 @@ export function Now({ client, projectId }: { client: EngineClient; projectId: st
         title="Now"
         subtitle="What needs you, what is moving, and the one clearest next step."
       />
+      {coordinator ? <a href={routeHref({ name: "coordinator" })} className="flex items-center justify-between rounded-card border border-hairline p-3 hover:bg-surface2">
+        <span className="font-medium">Open project coordinator</span><span className="text-sm text-ink-secondary">{coordinatorStatus(coordinator)}</span>
+      </a> : null}
+      {projectId && <CoordinatorLauncher key={projectId} client={client} projectId={projectId} />}
       <ContextStrip tone={attentionCount > 0 ? "attention" : "neutral"}>
         <div aria-live="polite" className="flex flex-wrap items-center gap-x-5 gap-y-1 text-ink-secondary">
           {attentionCount === 0 ? (

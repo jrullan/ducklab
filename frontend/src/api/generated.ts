@@ -1164,6 +1164,8 @@ export interface ServiceProjectPreset {
 
 export interface ServiceProjectStartRequest {
   brief?: string;
+  coordinate?: boolean;
+  coordinator?: string;
   git_email?: string;
   git_name?: string;
   name?: string;
@@ -1176,6 +1178,24 @@ export interface ServiceProjectStartResult {
   intake_error?: string;
   project?: ServiceProject;
   run_id?: string;
+}
+
+export interface ServicePrototype {
+  checks?: ServicePrototypeCheck[];
+  html?: string;
+}
+
+export interface ServicePrototypeCheck {
+  expected?: string;
+  key?: string;
+  observe?: string;
+  setup?: ServicePrototypeInput[];
+  target?: string;
+}
+
+export interface ServicePrototypeInput {
+  key?: string;
+  target?: string;
 }
 
 export interface ServiceProviderLoginView {
@@ -1584,6 +1604,7 @@ export const OPERATIONS = [
   { id: "RunFileFindings", method: "POST", path: "/v1/runs/{id}/findings/file" },
   { id: "RunLand", method: "POST", path: "/v1/runs/{id}/land" },
   { id: "RunLLM", method: "GET", path: "/v1/runs/{id}/llm" },
+  { id: "RunPrototype", method: "GET", path: "/v1/runs/{id}/prototype" },
   { id: "RunReject", method: "POST", path: "/v1/runs/{id}/reject" },
   { id: "RunReseat", method: "POST", path: "/v1/runs/{id}/reseat" },
   { id: "RunResume", method: "POST", path: "/v1/runs/{id}/resume" },
