@@ -329,6 +329,8 @@ export const useRuns = create<RunsState>((set, get) => ({
             task_id: String(e.data?.task_id ?? ""),
             status: "running",
             verdict: "",
+            ...(e.data?.about === "coordinator " && typeof e.data?.duckling === "string" ?
+              { roster: { coordinator: e.data.duckling } } : {}),
             // The engine's own stamp when the event carries it; otherwise the
             // bus timestamp NORMALIZED to UTC-Z — it arrives with a local
             // offset, and a lexical sort against UTC-Z strings buried the
@@ -357,7 +359,10 @@ export const useRuns = create<RunsState>((set, get) => ({
           // pending payload is what makes App hydrate the run from the engine.
           const { next: _next, pending_data: _pendingData, pending_since: _pendingSince, ...waiting } = run;
           runs = { ...runs, [runId]: { ...waiting, status: "paused", pending_kind: String(e.data?.kind ?? "") } };
-        } else if (e.type === "human" && run.status === "paused" && String(e.data?.resolution ?? "") !== "plan_revision") {
+        } else if (e.type === "message" && e.data?.role === "coordinator" && e.data?.roster && typeof e.data.roster === "object") {
+          runs = { ...runs, [runId]: { ...run, roster: e.data.roster as Record<string, string> } };
+        } else if (run.status === "paused" && ((e.type === "human" && String(e.data?.resolution ?? "") !== "plan_revision")
+          || (e.type === "message" && e.data?.role === "human" && run.stage === "chat" && run.pending_kind === "chat"))) {
           // Answering a human gate resumes the run. A plan-revision answer is
           // terminal routing, not a resume; its following run_end owns status.
           // Remove every pending

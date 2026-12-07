@@ -148,12 +148,12 @@ func TestRosterGetShowsResolvedAssignmentsAndSource(t *testing.T) {
 		t.Fatal("no roster entries")
 	}
 	// A blank installation: nobody seated anywhere. The engine picks a
-	// duckling per role and says so — except the advisor, a duck nobody
-	// asked for stays empty (B-063).
+	// duckling per role, except for the optional advisor and the coordinator
+	// the owner explicitly chooses to direct the project.
 	for _, e := range view.Entries {
-		if e.Role == "advisor" {
+		if e.Role == "advisor" || e.Role == "coordinator" {
 			if e.Duckling != "" || e.Source != "unseated" {
-				t.Errorf("advisor must stay empty on a blank install, got %+v", e)
+				t.Errorf("optional seat must stay empty on a blank install, got %+v", e)
 			}
 			continue
 		}

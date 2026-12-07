@@ -19,7 +19,7 @@ import { StatusChip } from "../components/StatusChip";
 import { QuestionOptions } from "../components/QuestionOptions";
 import { RemoveTask } from "../components/RemoveTask";
 import { ChatAbout } from "../components/ChatAbout";
-import { CoordinatorPreview } from "../components/Coordinator";
+import { CoordinatorPreview, coordinatorStatus } from "../components/Coordinator";
 import { ChatComposer } from "../components/ChatComposer";
 import { useConsultant } from "../store/consultant";
 import { DecisionCard } from "../components/DecisionCard";
@@ -1338,13 +1338,17 @@ export function RunView({ runId, client }: { runId: string; client: EngineClient
     const latest = events.filter(e => e.type === "message" && e.data?.role === "coordinator").at(-1);
     return <main className="mx-auto max-w-5xl space-y-3 p-4" data-testid="coordinator-session">
       <header className="flex items-center justify-between">
-        <h2 className="text-lg font-medium">Project coordinator</h2>
+        <div><h2 className="text-lg font-medium">Project coordinator</h2>
+          <p role="status" className="text-sm font-semibold">{coordinatorStatus(run, events)}</p>
+          <p className="text-xs text-ink-secondary">Coordinator · {run.roster?.coordinator}
+            {"  ·  Implementers · "}{Array.from(new Set(Object.entries(run.roster ?? {}).filter(([role]) => role.startsWith("implementer")).map(([, id]) => id))).join(", ") || "Pending"}</p>
+        </div>
         <button type="button" onClick={() => setCoordinatorRecord(run.id)} className="text-sm underline">Run details</button>
       </header>
       <CoordinatorPreview client={client} run={run} />
       {latest && <p className="whitespace-pre-wrap text-sm">{String(latest.data?.content ?? "")}</p>}
       {run.failure && <p role="alert" className="text-sm text-critical">{run.failure}</p>}
-      {chatLive && <ChatComposer client={client} run={run} ducklings={fleet} waiting={pending?.kind === "chat"} />}
+      {chatLive && <ChatComposer client={client} run={run} ducklings={fleet} waiting={run.status === "paused" && run.pending_kind === "chat"} />}
     </main>;
   }
   return (

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -24,7 +25,7 @@ func decisionJSON(action, worker, instruction string) string {
 
 func TestCoordinatorRepairsReassignsAndPreservesVerifiedCheckpoint(t *testing.T) {
 	dir := t.TempDir()
-	team := map[string]string{"coordinator": "lead", "implementer": "local"}
+	team := map[string]string{"coordinator": "lead", "implementer": "local", "implementer_1": "repair"}
 	var decisions, builds int
 	session := prototypeSession{dir: dir, team: team, brief: "Build a playable demo", note: func(string) {},
 		check: func(_ context.Context, p Prototype) error {
@@ -43,7 +44,7 @@ func TestCoordinatorRepairsReassignsAndPreservesVerifiedCheckpoint(t *testing.T)
 					if !strings.Contains(prompt, "Start did nothing") {
 						t.Fatal("coordinator missing failure")
 					}
-					return decisionJSON("build", "lead", "Repair Start"), nil
+					return decisionJSON("build", "repair", "Repair Start"), nil
 				default:
 					return decisionJSON("deliver", "", "Click Start"), nil
 				}
@@ -52,7 +53,7 @@ func TestCoordinatorRepairsReassignsAndPreservesVerifiedCheckpoint(t *testing.T)
 			if builds == 1 {
 				return "<html>broken</html>", nil
 			}
-			if id != "lead" || !strings.Contains(prompt, "broken") {
+			if id != "repair" || !strings.Contains(prompt, "broken") {
 				t.Fatal("repair lost candidate or assignee")
 			}
 			return demoPage, nil
@@ -110,12 +111,12 @@ func TestCoordinatorPreflightVerifiesDistinctSeatsAndSkipsOfflineWorkers(t *test
 		}
 		return nil
 	}
-	team, err := availablePrototypeTeam(context.Background(), seats, probe, func(string) {})
-	if err != nil || team["implementer"] != "backup" || teamHas(team, "offline") || counts["backup"] != 1 {
+	team, err := availablePrototypeTeam(context.Background(), seats, []string{"discovered", "backup"}, probe, func(string) {})
+	if err != nil || team["implementer"] != "backup" || teamHas(team, "offline") || counts["backup"] != 1 || !teamHas(team, "discovered") {
 		t.Fatalf("team %v, probe counts %v, error %v", team, counts, err)
 	}
 	seats["coordinator"] = "offline"
-	team, err = availablePrototypeTeam(context.Background(), seats, probe, func(string) {})
+	team, err = availablePrototypeTeam(context.Background(), seats, []string{"discovered", "backup"}, probe, func(string) {})
 	if err == nil || team != nil || !strings.Contains(err.Error(), "coordinator offline") {
 		t.Fatalf("unavailable lead: %v %v", team, err)
 	}
@@ -199,11 +200,14 @@ func TestCoordinatorBrowserDeliveryThroughProjectStart(t *testing.T) {
 	if os.Getenv("DUCKLAB_TEST_BROWSER") != "1" {
 		t.Skip("requires Python Playwright and Chromium")
 	}
-	s := serviceWithDucklings(t, "lead", "local")
-	s.cfg.Defaults.RolePins = map[string][]string{"coordinator": {"lead"}, "implementer": {"local"}}
+	s := serviceWithDucklings(t, "lead", "offline", "local")
+	s.cfg.Defaults.RolePins = map[string][]string{"coordinator": {"lead"}, "implementer": {"offline"}}
 	fake := s.providers["fake"].(*provider.Fake)
 	fake.ScriptFunc = func(req provider.ChatRequest, _ int) *provider.ChatResponse {
-		answer := decisionJSON("build", "local", "Make Start begin the game")
+		if req.Model == "m-offline" {
+			return &provider.ChatResponse{}
+		}
+		answer := decisionJSON("build", "lead", "Make Start begin the game")
 		if req.Model == "m-local" {
 			answer = demoPage
 		}
@@ -224,9 +228,39 @@ func TestCoordinatorBrowserDeliveryThroughProjectStart(t *testing.T) {
 	case <-time.After(60 * time.Second):
 		t.Fatal("delivery timed out")
 	}
+	cfg, err := s.projectConfig(rs.snapshotRun().ProjectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []string{"solo", "split"} {
+		if got := cfg.ModeSeats[mode]["implementer"]; !slices.Equal(got, []string{"local"}) {
+			t.Fatalf("persisted %s implementers: %v", mode, got)
+		}
+	}
 	p, err := s.RunPrototype(result.RunID)
 	if err != nil || p.HTML != demoPage {
 		transcript, _ := s.RunTranscript(context.Background(), result.RunID)
 		t.Fatalf("delivery failed: %v\n%s", err, transcript)
+	}
+}
+
+func TestCoordinatorReassignsWhenWorkerFailsAfterPreflight(t *testing.T) {
+	var assigned []string
+	session := prototypeSession{dir: t.TempDir(), team: map[string]string{"coordinator": "lead", "implementer": "terra", "implementer_1": "backup"}, note: func(string) {}, check: func(context.Context, Prototype) error { return nil },
+		call: func(_ context.Context, role config.Role, id, prompt string) (string, error) {
+			if role == config.RoleCoordinator {
+				if strings.Contains(prompt, "New checkpoint this iteration: true") {
+					return decisionJSON("deliver", "", "Ready"), nil
+				}
+				return decisionJSON("build", "lead", "Start the wave"), nil
+			}
+			assigned = append(assigned, id)
+			if id == "terra" {
+				return "", provider.ErrAuth
+			}
+			return demoPage, nil
+		}}
+	if got := session.iterate(context.Background()); got != "Ready" || !slices.Equal(assigned, []string{"terra", "backup"}) {
+		t.Fatalf("result %q, assigned %v", got, assigned)
 	}
 }

@@ -41,6 +41,7 @@ import (
 
 // Service is the capability layer.
 type Service struct {
+	rosterMu  sync.Mutex // serialize project Flock edits and coordinator assignments
 	cfg       *config.Global
 	registry  *registry.Registry
 	ducklings *duckling.Registry

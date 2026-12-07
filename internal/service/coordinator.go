@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -54,15 +53,13 @@ func (s *Service) prototypeTeam(project string) (map[string]string, error) {
 	if team["implementer"] == "" {
 		team["implementer"] = team["coordinator"]
 	}
-	for _, role := range []string{"coordinator", "implementer"} {
-		if team[role] == "" {
-			return nil, fmt.Errorf("seat a %s in the Roster to start a coordinated prototype", role)
-		}
-		if _, err := s.ducklings.Get(config.DucklingID(team[role])); err != nil {
-			return nil, err
-		}
+	if team["coordinator"] == "" {
+		return nil, errors.New("seat a coordinator in the Roster to start a coordinated prototype")
 	}
-	// Only implementation seats chosen for this project may receive work.
+	if _, err := s.ducklings.Get(config.DucklingID(team["coordinator"])); err != nil {
+		return nil, err
+	}
+	// Configured workers get first choice when the fleet is checked.
 	for _, id := range s.rosterIDs(cfg, "split", config.RoleImplementer) {
 		if id == "" || id == team["implementer"] || id == team["coordinator"] {
 			continue
@@ -113,6 +110,7 @@ type prototypeSession struct {
 	call         func(context.Context, config.Role, string, string) (string, error)
 	check        func(context.Context, Prototype) error
 	browserReady func(context.Context) error
+	setTeam      func(map[string]string) error
 	note         func(string)
 	dir          string
 	brief        string
@@ -136,8 +134,8 @@ func (p prototypeSession) iterate(ctx context.Context) string {
 	}
 	const policy = `Direct this iteration of a standalone browser prototype. Honor the original brief, project preferences and latest feedback. Decide the smallest playable slice, delegate implementation, and reassign or simplify on failure. Deliver as soon as there is evidence for this iteration. Return one JSON object:
 {"action":"build","worker":"<exact roster ID>","instruction":"what to implement and why","check":{"target":"CSS selector to click or focus","key":"optional Playwright key to press instead of clicking","observe":"CSS selector for a visible status","expected":"text that must appear only after the interaction"}}
-Choose a check for a meaningful behavior. Another action is {"action":"deliver","instruction":"controls, what works, remaining scope"}. Deliver requires a newly verified build. Use {"action":"ask","instruction":"one necessary owner decision"} only for a genuinely blocking preference. You have at most four decisions this iteration.`
-	roster, _ := json.Marshal(p.team)
+Delegate builds to a verified implementer. Implement personally only when all other workers are unavailable. Choose a check for a meaningful behavior. Another action is {"action":"deliver","instruction":"controls, what works, remaining scope"}. Deliver requires a newly verified build. Use {"action":"ask","instruction":"one necessary owner decision"} only for a genuinely blocking preference. You have at most four decisions this iteration.`
+
 	history := ""
 	draft := ""
 	verified := false
@@ -145,6 +143,8 @@ Choose a check for a meaningful behavior. Another action is {"action":"deliver",
 		if ctx.Err() != nil {
 			return "Iteration stopped: " + ctx.Err().Error()
 		}
+		roster, _ := json.Marshal(p.team)
+		workers := prototypeWorkers(p.team)
 		checks, _ := json.Marshal(best.Checks)
 		prompt := fmt.Sprintf("%s\nAvailable roster: %s.\n%s\nVerified interactions: %s\nNew checkpoint this iteration: %t. Decision %d/4.\n%s", policy, roster, p.brief, checks, verified, round, history)
 		raw, err := p.call(ctx, config.RoleCoordinator, p.team["coordinator"], prompt)
@@ -171,11 +171,15 @@ Choose a check for a meaningful behavior. Another action is {"action":"deliver",
 			history += "\nUnknown action."
 			continue
 		}
+		if !teamHas(p.team, decision.Worker) && len(workers) > 0 && workers[0] != p.team["coordinator"] {
+			decision.Worker = workers[0]
+		}
 		if !teamHas(p.team, decision.Worker) || !decision.Check.valid() {
 			history += "\nSelect a seated worker and supply a target, observable and expected change."
 			continue
 		}
 		if p.browserReady != nil {
+			p.note("Checking the prototype browser")
 			if err := p.browserReady(ctx); err != nil {
 				return "Browser preflight failed before implementation: " + err.Error()
 			}
@@ -186,7 +190,8 @@ Choose a check for a meaningful behavior. Another action is {"action":"deliver",
 		if draft != "" {
 			instruction += "\nLatest failed candidate (repair it or start from the verified build):\n" + draft + "\nVerification history:\n" + history
 		}
-		html, err := p.call(ctx, config.RoleImplementer, decision.Worker, instruction)
+		html, worker, err := p.implement(ctx, decision.Worker, instruction)
+		decision.Worker = worker
 		var candidate Prototype
 		if err == nil {
 			candidate = Prototype{HTML: unfence(html), Checks: append([]PrototypeCheck(nil), best.Checks...)}
@@ -199,6 +204,7 @@ Choose a check for a meaningful behavior. Another action is {"action":"deliver",
 				candidate.Checks = append(candidate.Checks, decision.Check)
 			}
 			draft = candidate.HTML
+			p.note("Verifying the prototype in Chromium")
 			err = p.check(ctx, candidate)
 		}
 		if err != nil {
@@ -231,6 +237,38 @@ Choose a check for a meaningful behavior. Another action is {"action":"deliver",
 		return "A browser-verified prototype is ready for feedback. The iteration reached its decision limit."
 	}
 	return "The iteration ended without a new verified prototype. " + strings.TrimSpace(history)
+}
+
+// Try the requested worker first and the coordinator last. A short probe can
+// succeed even when the provider rejects a full implementation request.
+func (p *prototypeSession) implement(ctx context.Context, selected, instruction string) (string, string, error) {
+	lead := p.team["coordinator"]
+	order := prototypeWorkers(p.team)
+	order = slices.DeleteFunc(order, func(id string) bool { return id == lead || id == selected })
+	if selected != lead {
+		order = append([]string{selected}, order...)
+	}
+	order = append(order, lead)
+	for _, id := range order {
+		p.note("Implementing: " + id)
+		html, err := p.call(ctx, config.RoleImplementer, id, instruction)
+		if err == nil || id == lead || ctx.Err() != nil || !workerUnavailable(err) {
+			return html, id, err
+		}
+		p.note("Unavailable during implementation: " + id + " (" + firstN(err.Error(), 320) + ")")
+		remaining := slices.DeleteFunc(prototypeWorkers(p.team), func(worker string) bool { return worker == id })
+		p.team = prototypeSeats(lead, remaining)
+		if p.setTeam != nil {
+			if err := p.setTeam(p.team); err != nil {
+				return "", id, err
+			}
+		}
+	}
+	return "", lead, errors.New("no available implementer")
+}
+
+func workerUnavailable(err error) bool {
+	return errors.Is(err, provider.ErrAuth) || errors.Is(err, provider.ErrProviderUnavailable) || errors.Is(err, provider.ErrChatUnavailable) || errors.Is(err, provider.ErrRateLimit) || errors.Is(err, context.DeadlineExceeded)
 }
 
 func (c PrototypeCheck) valid() bool {
@@ -313,22 +351,41 @@ func (s *Service) coordinatePrototype(parent context.Context, rs *runState, cfg 
 	result := ""
 	seats, err := s.prototypeTeam(run.ProjectID)
 	if err == nil {
-		seats, err = availablePrototypeTeam(ctx, seats, func(ctx context.Context, id string) error {
+		s.cfgMu.RLock()
+		var candidates []string
+		for id, model := range s.cfg.Ducklings {
+			if len(model.Roles) == 0 || slices.Contains(model.Roles, config.RoleImplementer) {
+				candidates = append(candidates, string(id))
+			}
+		}
+		s.cfgMu.RUnlock()
+		slices.Sort(candidates)
+		seats, err = availablePrototypeTeam(ctx, seats, candidates, func(ctx context.Context, id string) error {
 			return s.probePrototypeModel(ctx, id, run.ID, tracker)
 		}, note)
 		recordSpend(rs, tracker)
 		s.publishSpend(rs, tracker)
 	}
+	setTeam := func(seats map[string]string) error {
+		workers := prototypeWorkers(seats)
+		if err := s.savePrototypeWorkers(run.ProjectID, workers); err != nil {
+			return err
+		}
+		rs.wmu.Lock()
+		defer rs.wmu.Unlock()
+		rs.run.Roster = seats
+		rs.writer.AppendEvent("message", map[string]interface{}{"role": "coordinator", "duckling": seats["coordinator"], "content": "Assigned implementers: " + strings.Join(workers, ", "), "roster": seats, "round": round})
+		return rs.writer.WriteState()
+	}
+	if err == nil {
+		err = setTeam(seats)
+	}
 	if err != nil {
 		result = "Roster preflight: " + err.Error()
 	} else {
-		rs.wmu.Lock()
-		rs.run.Roster = seats
-		rs.writer.WriteState()
-		rs.wmu.Unlock()
 		run = rs.snapshotRun()
 		session := prototypeSession{
-			dir: rs.runDir, brief: brief.String(), team: seats, call: call, note: note, check: verifyPrototype,
+			dir: rs.runDir, brief: brief.String(), team: seats, call: call, note: note, check: verifyPrototype, setTeam: setTeam,
 			browserReady: func(ctx context.Context) error { return verifyPrototype(ctx, Prototype{}) },
 		}
 		result = session.iterate(ctx)
@@ -392,11 +449,14 @@ func verifyPrototype(ctx context.Context, p Prototype) error {
 // A provider's model catalog can remain reachable while inference is offline.
 func (s *Service) probePrototypeModel(ctx context.Context, id, runID string, tracker *budget.Tracker) error {
 	model := config.DucklingID(id)
+	s.cfgMu.RLock()
 	d, err := s.ducklings.Get(model)
 	if err != nil {
+		s.cfgMu.RUnlock()
 		return err
 	}
 	p, err := s.ducklings.Provider(model)
+	s.cfgMu.RUnlock()
 	if err != nil {
 		return err
 	}
@@ -426,52 +486,89 @@ func (s *Service) probePrototypeModel(ctx context.Context, id, runID string, tra
 	return err
 }
 
-// Return only verified seats. Keep the user's chosen lead and prefer other
-// seated implementers before asking the lead to implement a slice itself.
-func availablePrototypeTeam(ctx context.Context, seats map[string]string, probe func(context.Context, string) error, note func(string)) (map[string]string, error) {
-	roles := slices.Sorted(maps.Keys(seats))
-	online := map[string]bool{}
-	var available []string
-	for _, role := range roles {
+// Keep the primary first. Numbered seats preserve the project board's order.
+func prototypeWorkers(seats map[string]string) []string {
+	var workers []string
+	add := func(id string) {
+		if id != "" && !slices.Contains(workers, id) {
+			workers = append(workers, id)
+		}
+	}
+	add(seats["implementer"])
+	for i := 1; i <= len(seats); i++ {
+		add(seats[fmt.Sprintf("implementer_%d", i)])
+	}
+	return workers
+}
+
+// Persist both boards together so a project opened after a restart shows
+// the same primary and alternate implementers as the session record.
+func (s *Service) savePrototypeWorkers(project string, workers []string) error {
+	s.rosterMu.Lock()
+	defer s.rosterMu.Unlock()
+	entry, err := s.registry.Get(project)
+	if err != nil {
+		return err
+	}
+	cfg, err := s.projectConfig(project)
+	if err != nil {
+		return err
+	}
+	if slices.Equal(cfg.ModeSeats["solo"]["implementer"], workers[:1]) && slices.Equal(cfg.ModeSeats["split"]["implementer"], workers) {
+		return nil
+	}
+	if cfg.ModeSeats == nil {
+		cfg.ModeSeats = map[string]map[string][]string{}
+	}
+	for mode, ids := range map[string][]string{"solo": workers[:1], "split": workers} {
+		if cfg.ModeSeats[mode] == nil {
+			cfg.ModeSeats[mode] = map[string][]string{}
+		}
+		cfg.ModeSeats[mode]["implementer"] = ids
+	}
+	return writeProjectTOML(filepath.Join(entry.Path, ".ducklab", "project.toml"), cfg)
+}
+
+func availablePrototypeTeam(ctx context.Context, seats map[string]string, candidates []string, probe func(context.Context, string) error, note func(string)) (map[string]string, error) {
+	lead := seats["coordinator"]
+	var workers []string
+	checked := map[string]bool{}
+	for _, id := range append(append([]string{lead}, prototypeWorkers(seats)...), candidates...) {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		id := seats[role]
-		if _, seen := online[id]; seen {
+		if _, seen := checked[id]; seen {
 			continue
 		}
 		err := probe(ctx, id)
-		online[id] = err == nil
+		checked[id] = err == nil
 		if err != nil {
 			note("Unavailable: " + id + " (" + firstN(err.Error(), 320) + ")")
 			continue
 		}
-		available = append(available, id)
+		if id != lead {
+			workers = append(workers, id)
+		}
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if len(available) == 0 {
-		return nil, errors.New("no seated models responded. Check the provider or change the project Roster, then retry in this conversation")
+	if !checked[lead] {
+		return nil, fmt.Errorf("coordinator %s is unavailable. Available implementers: %s. Restore the coordinator or change its seat and retry", lead, strings.Join(workers, ", "))
 	}
-	note("Available models: " + strings.Join(available, ", "))
-	if !online[seats["coordinator"]] {
-		return nil, fmt.Errorf("coordinator %s is unavailable. Choose an available coordinator in the project Roster or restore its endpoint, then send feedback to retry", seats["coordinator"])
+	if len(workers) == 0 {
+		note("Only the coordinator is available to implement this iteration.")
 	}
-	team := map[string]string{"coordinator": seats["coordinator"]}
-	for _, role := range roles {
-		if online[seats[role]] {
-			team[role] = seats[role]
-		}
+	return prototypeSeats(lead, workers), nil
+}
+
+func prototypeSeats(lead string, workers []string) map[string]string {
+	if len(workers) == 0 {
+		workers = []string{lead}
 	}
-	if team["implementer"] == "" {
-		team["implementer"] = team["coordinator"]
-		for _, role := range roles {
-			if role != "coordinator" && online[seats[role]] {
-				team["implementer"] = seats[role]
-				break
-			}
-		}
+	team := map[string]string{"coordinator": lead, "implementer": workers[0]}
+	for i, id := range workers[1:] {
+		team[fmt.Sprintf("implementer_%d", i+1)] = id
 	}
-	return team, nil
+	return team
 }

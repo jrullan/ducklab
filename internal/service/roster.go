@@ -312,6 +312,8 @@ const RosterDefaultRole = "default"
 // duckling. It is mode-independent: a default for one mode is what a mode
 // seat already is.
 func (s *Service) rosterSetDefault(ctx context.Context, projectID, mode string, ducklingIDs []string) (*RosterView, error) {
+	s.rosterMu.Lock()
+	defer s.rosterMu.Unlock()
 	if mode != "" && mode != "common" {
 		return nil, fmt.Errorf("the project default applies to every mode, not to %q; next: set it without a mode, or pin the %s seats instead", mode, mode)
 	}
@@ -362,6 +364,8 @@ func (s *Service) RosterSetManyMode(ctx context.Context, projectID, mode, role s
 		// Removing the last card from a pinned seat is an unpin.
 		return s.RosterUnpin(ctx, projectID, mode, role)
 	}
+	s.rosterMu.Lock()
+	defer s.rosterMu.Unlock()
 	for _, ducklingID := range ducklingIDs {
 		if _, err := s.ducklings.Get(config.DucklingID(ducklingID)); err != nil {
 			return nil, fmt.Errorf("no duckling %q — registered: %s; next: choose a registered duckling", ducklingID, registeredDucklings(s))
@@ -462,6 +466,8 @@ func (s *Service) RosterUnpin(ctx context.Context, projectID, mode, role string)
 	if !validRole(config.Role(role)) || role == string(config.RoleHuman) {
 		return nil, fmt.Errorf("field role invalid for roster: %q; next: choose a valid role", role)
 	}
+	s.rosterMu.Lock()
+	defer s.rosterMu.Unlock()
 	entry, err := s.registry.Get(projectID)
 	if err != nil {
 		return nil, err

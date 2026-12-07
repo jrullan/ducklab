@@ -1,8 +1,40 @@
 import { useEffect, useState } from "react";
 import type { EngineClient, Run } from "../api/client";
+import type { DucklabEvent } from "../api/events";
 import { routeHref } from "../app/routes";
 
-export function CoordinatorLauncher({ client, projectId }: { client: EngineClient; projectId: string }) {
+export function projectCoordinator(runs: Record<string, Run>, projectId: string) {
+  const priority = { running: 0, queued: 1, paused: 2, failed: 3, done: 3 };
+  return Object.values(runs)
+    .filter(r => r.project_id === projectId && r.stage === "chat" && r.roster?.coordinator)
+    .sort((a, b) => priority[a.status] - priority[b.status] ||
+      (b.pending_since || b.ended_at || b.started_at || "").localeCompare(a.pending_since || a.ended_at || a.started_at || ""))[0];
+}
+
+export function coordinatorStatus(run: Run, events: readonly DucklabEvent[] = []) {
+  switch (run.status) {
+    case "queued": return "Queued";
+    case "failed": return "Failed";
+    case "done": return "Finished";
+    case "paused": return run.pending_kind === "chat" ? "Waiting for your feedback" : "Paused";
+  }
+  // Bound the turn to this round. A reopened conversation may have many
+  // completed assignments from before the latest feedback.
+  for (let i = events.length - 1; i >= 0; i--) {
+    const event = events[i]!;
+    if (event.type === "message" && event.data?.role === "coordinator" &&
+      (event.data.content === "Checking the prototype browser" || event.data.content === "Verifying the prototype in Chromium")) return event.data.content;
+    if (event.type === "turn_end" || event.type === "human_needed") break;
+    if (event.type === "turn_start") {
+      const model = String(event.data?.duckling || run.roster?.coordinator || "");
+      return event.data?.role === "implementer" ? `${model} is implementing` : `${model} is thinking`;
+    }
+    if (event.type === "message" && event.data?.role === "human") return "Checking the flock";
+  }
+  return "Working";
+}
+
+export function CoordinatorLauncher({ client, projectId, expanded = false }: { client: EngineClient; projectId: string; expanded?: boolean }) {
   const [brief, setBrief] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -18,7 +50,7 @@ export function CoordinatorLauncher({ client, projectId }: { client: EngineClien
       setBusy(false);
     }
   }
-  return <details className="rounded-card border border-hairline p-3">
+  return <details open={expanded || undefined} className="rounded-card border border-hairline p-3">
     <summary className="cursor-pointer text-sm">Delegate a browser prototype</summary>
     <label className="mt-3 block text-sm">Brief and preferences
       <textarea value={brief} onChange={e => setBrief(e.target.value)} rows={3} className="mt-1 block w-full rounded border border-hairline bg-surface2 p-2" />
