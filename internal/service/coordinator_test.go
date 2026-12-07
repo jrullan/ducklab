@@ -379,7 +379,7 @@ func TestCoordinatorContinuesMilestonesAndRecoversItsProjectPlan(t *testing.T) {
 					if !strings.Contains(prompt, "Multiple heroes and portals") {
 						t.Fatal("reference missing")
 					}
-					return `{"product":"A complete playable level","milestones":[{"goal":"Build game","acceptance":"Start a wave"},{"goal":"Finish game","acceptance":"Win through normal controls"}],"deferred":["Online co-op requires networking"]}`, nil
+					return `{"product":{"vision":"A complete playable level","assumed_release_scope":"Multiple heroes and portals"},"milestones":[{"goal":"Build game","acceptance":"Start a wave"},{"goal":"Finish game","acceptance":"Win through normal controls"}],"deferred":["Online co-op requires networking"]}`, nil
 				}
 				if strings.Contains(prompt, "New checkpoint this iteration: true") {
 					return decisionJSON("deliver", "", "Milestone accepted"), nil
@@ -408,7 +408,7 @@ func TestCoordinatorContinuesMilestonesAndRecoversItsProjectPlan(t *testing.T) {
 				fresh := prototypeSession{dir: dir, brief: "build a game", team: session.team, call: session.call, note: session.note, check: session.check}
 				msg, outcome = fresh.workPlan(context.Background(), root, 1, publish)
 			}
-			if outcome != "complete" || plans != 1 || workerCalls != 1 || !strings.Contains(doc, "[x] Finish game") || !strings.Contains(doc, "#finish") {
+			if outcome != "complete" || plans != 1 || workerCalls != 1 || !strings.Contains(doc, "A complete playable level\n\nMultiple heroes and portals") || !strings.Contains(doc, "[x] Finish game") || !strings.Contains(doc, "#finish") {
 				t.Fatal(msg, plans, workerCalls, doc)
 			}
 			got, err := os.ReadFile(filepath.Join(root, "docs", "coordinator", "session.md"))

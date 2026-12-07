@@ -29,6 +29,30 @@ type prototypePlan struct {
 	OwnerSeq   int                  `json:"owner_seq"`
 }
 
+// The planning model may split the product description into vision and scope.
+// Both forms become the same durable text before the pending milestones run.
+type planningProduct string
+
+func (p *planningProduct) UnmarshalJSON(data []byte) error {
+	var description string
+	if err := json.Unmarshal(data, &description); err == nil {
+		*p = planningProduct(description)
+		return nil
+	}
+	var parts struct {
+		Vision string `json:"vision"`
+		Scope  string `json:"assumed_release_scope"`
+	}
+	if err := json.Unmarshal(data, &parts); err != nil {
+		return err
+	}
+	if strings.TrimSpace(parts.Vision) == "" || strings.TrimSpace(parts.Scope) == "" {
+		return errors.New("product needs a description or both vision and assumed_release_scope")
+	}
+	*p = planningProduct(strings.TrimSpace(parts.Vision) + "\n\n" + strings.TrimSpace(parts.Scope))
+	return nil
+}
+
 func (p prototypePlan) markdown(status string, checks []PrototypeCheck) string {
 	var out strings.Builder
 	fmt.Fprintf(&out, "# Project implementation plan\n\n%s\n\n%s\n\n## Milestones\n", p.Product, status)
@@ -110,10 +134,12 @@ func (p *prototypeSession) workPlan(ctx context.Context, root string, ownerSeq i
 		const planningPolicy = `Create the product implementation plan from ALL owner references and feedback, in the owner's language.
 Infer a coherent, complete first release from the brief even when the owner supplies no milestones. For a game this means an integrated playable level with the requested genre's core systems, content variety, presentation, player choices and an ending. Treat previous checkpoints and narrow feedback as progress toward that release. Record reasonable scope assumptions in the product vision. Ask only when an unresolved decision would materially change the deliverable.
 Cover every executable requirement with ordered milestones. Keep later product scope explicit with its dependencies. Do not defer core systems that can run in this environment. Finish with an end-to-end acceptance milestone exercising ordinary player controls.
-Return JSON with product (vision and assumed release scope), milestones (pending work only, an ordered list of {goal,acceptance} strings), deferred (list of strings and reasons). For a genuinely blocking decision return {"action":"ask","instruction":"question"}.`
+Return JSON with product (a single string describing the vision and assumed release scope), milestones (pending work only, an ordered list of {goal,acceptance} strings), deferred (list of strings and reasons). For a genuinely blocking decision return {"action":"ask","instruction":"question"}.`
 		prompt := planningPolicy + "\nOwner conversation:\n" + p.brief + "\nPRODUCT.md:\n" + string(product) + "\nExisting plan:\n" + string(raw) + "\nBrowser-verified interactions:\n" + string(checks)
 		type planningReply struct {
-			prototypePlan
+			Product     planningProduct      `json:"product"`
+			Milestones  []prototypeMilestone `json:"milestones"`
+			Deferred    []string             `json:"deferred"`
 			Action      string
 			Instruction string
 		}
@@ -129,7 +155,7 @@ Return JSON with product (vision and assumed release scope), milestones (pending
 			if err == nil && revision.Action == "ask" && strings.TrimSpace(revision.Instruction) != "" {
 				return revision.Instruction, "question"
 			}
-			valid := err == nil && strings.TrimSpace(revision.Product) != "" && len(revision.Milestones) > 0
+			valid := err == nil && strings.TrimSpace(string(revision.Product)) != "" && len(revision.Milestones) > 0
 			for _, m := range revision.Milestones {
 				valid = valid && strings.TrimSpace(m.Goal) != "" && strings.TrimSpace(m.Acceptance) != ""
 			}
@@ -138,6 +164,9 @@ Return JSON with product (vision and assumed release scope), milestones (pending
 				break
 			}
 			problem = "Coordinator did not produce a product objective and verifiable milestones."
+			if err != nil {
+				problem += " " + err.Error()
+			}
 			prompt += "\n" + problem + " Return the requested planning JSON."
 		}
 		if problem != "" {
@@ -153,7 +182,7 @@ Return JSON with product (vision and assumed release scope), milestones (pending
 				completed = append(completed, m)
 			}
 		}
-		plan = prototypePlan{Product: revision.Product, Milestones: append(completed, pending...), Deferred: revision.Deferred, OwnerSeq: ownerSeq}
+		plan = prototypePlan{Product: string(revision.Product), Milestones: append(completed, pending...), Deferred: revision.Deferred, OwnerSeq: ownerSeq}
 	}
 	brief := p.brief
 	for i := range plan.Milestones {
