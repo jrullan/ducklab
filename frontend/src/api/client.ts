@@ -1742,7 +1742,7 @@ export class EngineClient {
   }
   /** What a person asked this run for. Empty for runs that were not seeded. */
   runPrototype(id: string) {
-    return this.request<{ html: string; checks: {target: string; key?: string; observe: string; expected: string}[] | null }>("GET", `/v1/runs/${id}/prototype`);
+    return this.request<{ html: string; checks: {setup?: {target: string; key?: string}[]; target: string; key?: string; observe: string; expected: string}[] | null }>("GET", `/v1/runs/${id}/prototype`);
   }
   runBrief(id: string) {
     return this.request<{ brief: string }>("GET", `/v1/runs/${id}/brief`).then((r) => r.brief ?? "");

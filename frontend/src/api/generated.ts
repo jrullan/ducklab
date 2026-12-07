@@ -1189,6 +1189,12 @@ export interface ServicePrototypeCheck {
   expected?: string;
   key?: string;
   observe?: string;
+  setup?: ServicePrototypeInput[];
+  target?: string;
+}
+
+export interface ServicePrototypeInput {
+  key?: string;
   target?: string;
 }
 

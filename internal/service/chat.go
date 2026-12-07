@@ -511,6 +511,14 @@ func (s *Service) ChatEnd(ctx context.Context, runID string) (*runlog.Run, error
 		return nil, fmt.Errorf("run %q not found", runID)
 	}
 	current := rs.snapshotRun()
+	if current.Origin == "coordinator" {
+		unlock, err := lockDecisionUnlessAccepting(rs, "end")
+		if err != nil {
+			return nil, err
+		}
+		defer unlock()
+		current = rs.snapshotRun()
+	}
 	if current.Stage != "chat" {
 		return nil, fmt.Errorf("%s is a %s run, not a chat", runID, current.Stage)
 	}

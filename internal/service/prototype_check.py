@@ -23,6 +23,13 @@ def verify(browser, candidate):
             page.set_content('<iframe sandbox="allow-scripts" width="960" height="540"></iframe>')
             page.locator("iframe").evaluate("(frame, html) => frame.srcdoc = html", "<!doctype html>" + CSP + candidate["html"])
             frame = page.frame_locator("iframe")
+            for step in check.get("setup", []):
+                control = frame.locator(step["target"])
+                expect(control).to_be_visible()
+                if step.get("key"):
+                    control.press(step["key"])
+                else:
+                    control.click()
             target = frame.locator(check["target"])
             observed = frame.locator(check["observe"])
             expect(target).to_be_visible()

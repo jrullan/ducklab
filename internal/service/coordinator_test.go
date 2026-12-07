@@ -4,6 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+
+	"github.com/jrullan/ducklab/internal/agent"
+	"github.com/jrullan/ducklab/internal/budget"
 	"os"
 	"path/filepath"
 	"slices"
@@ -246,7 +250,7 @@ func TestCoordinatorResumesAbortedRecordWithEditedTeam(t *testing.T) {
 		t.Fatalf("resumed state: %+v", after)
 	}
 	p, err := s.RunPrototype(after.ID)
-	if err != nil || p.HTML != demoPage || !slices.Equal(p.Checks, []PrototypeCheck{playCheck}) {
+	if err != nil || p.HTML != demoPage || !slices.EqualFunc(p.Checks, []PrototypeCheck{playCheck}, PrototypeCheck.equal) {
 		t.Fatalf("lost checkpoint: %+v %v", p, err)
 	}
 	for _, req := range fake.Requests() {
@@ -281,6 +285,7 @@ func TestCoordinatorBrowserDeliveryThroughProjectStart(t *testing.T) {
 	}
 	s := serviceWithDucklings(t, "lead", "offline", "local")
 	s.cfg.Defaults.RolePins = map[string][]string{"coordinator": {"lead"}, "implementer": {"offline"}}
+	page := strings.Replace(demoPage, "</body>", `<button id="finish" onclick="if(document.querySelector('#status').textContent==='Playing') document.querySelector('#status').textContent='Won'">Finish</button></body>`, 1)
 	fake := s.providers["fake"].(*provider.Fake)
 	fake.ScriptFunc = func(req provider.ChatRequest, _ int) *provider.ChatResponse {
 		if req.Model == "m-offline" {
@@ -288,9 +293,15 @@ func TestCoordinatorBrowserDeliveryThroughProjectStart(t *testing.T) {
 		}
 		answer := decisionJSON("build", "lead", "Make Start begin the game")
 		if req.Model == "m-local" {
-			answer = demoPage
+			answer = page
 		}
 		for _, m := range req.Messages {
+			if req.Model == "m-lead" && strings.Contains(m.Content, "Create the product implementation plan") {
+				answer = `{"product":"Playable game","milestones":[{"goal":"Start game","acceptance":"Clicking Start changes status"},{"goal":"Finish game","acceptance":"Win after starting"}]}`
+			}
+			if req.Model == "m-lead" && strings.Contains(m.Content, "Current milestone: Finish game") {
+				answer = `{"action":"verify","instruction":"Finish a game after starting","check":{"setup":[{"target":"#play"}],"target":"#finish","observe":"#status","expected":"Won"}}`
+			}
 			if req.Model == "m-lead" && strings.Contains(m.Content, "New checkpoint this iteration: true") {
 				answer = decisionJSON("deliver", "", "Click Start to play.")
 			}
@@ -317,7 +328,7 @@ func TestCoordinatorBrowserDeliveryThroughProjectStart(t *testing.T) {
 		}
 	}
 	p, err := s.RunPrototype(result.RunID)
-	if err != nil || p.HTML != demoPage {
+	if err != nil || p.HTML != page || len(p.Checks) != 2 || rs.snapshotRun().PendingData["coordinator_status"] != "complete" {
 		transcript, _ := s.RunTranscript(context.Background(), result.RunID)
 		t.Fatalf("delivery failed: %v\n%s", err, transcript)
 	}
@@ -341,5 +352,83 @@ func TestCoordinatorReassignsWhenWorkerFailsAfterPreflight(t *testing.T) {
 		}}
 	if got := session.iterate(context.Background()); got != "Ready" || !slices.Equal(assigned, []string{"terra", "backup"}) {
 		t.Fatalf("result %q, assigned %v", got, assigned)
+	}
+}
+
+func TestCoordinatorContinuesMilestonesAndRecoversItsProjectPlan(t *testing.T) {
+	for _, interrupt := range []bool{false, true} {
+		t.Run(fmt.Sprintf("interrupt-%v", interrupt), func(t *testing.T) {
+			root := t.TempDir()
+			dir := filepath.Join(root, ".ducklab", "runs", "session")
+			if err := os.MkdirAll(dir, 0755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(root, "PRODUCT.md"), []byte("Multiple heroes and portals"), 0644); err != nil {
+				t.Fatal(err)
+			}
+			session := prototypeSession{dir: dir, brief: "build a game", team: map[string]string{"coordinator": "sol", "implementer": "worker"}, note: func(string) {}, check: func(context.Context, Prototype) error { return nil }}
+			block := interrupt
+			plans, workerCalls := 0, 0
+			session.call = func(_ context.Context, role config.Role, id, prompt string) (string, error) {
+				if role == config.RoleImplementer {
+					workerCalls++
+					return demoPage, nil
+				}
+				if strings.Contains(prompt, "Create the product implementation plan") {
+					plans++
+					if !strings.Contains(prompt, "Multiple heroes and portals") {
+						t.Fatal("reference missing")
+					}
+					return `{"product":"A complete playable level","milestones":[{"goal":"Build game","acceptance":"Start a wave"},{"goal":"Finish game","acceptance":"Win through normal controls"}],"deferred":["Online co-op requires networking"]}`, nil
+				}
+				if strings.Contains(prompt, "New checkpoint this iteration: true") {
+					return decisionJSON("deliver", "", "Milestone accepted"), nil
+				}
+				if strings.Contains(prompt, "Current milestone: Finish game") {
+					if block {
+						return "", errors.New("token budget exhausted")
+					}
+					return `{"action":"verify","instruction":"Play through to victory","check":{"setup":[{"target":"#play"}],"target":"#finish","observe":"#status","expected":"Won"}}`, nil
+				}
+				return decisionJSON("build", "worker", "Start a wave"), nil
+			}
+			var doc string
+			publish := func(path, body string) {
+				doc = body
+				if path != "docs/coordinator/session.md" {
+					t.Fatal(path)
+				}
+			}
+			msg, outcome := session.workPlan(context.Background(), root, 1, publish)
+			if interrupt {
+				if outcome != "blocked" || !strings.Contains(msg, "budget") || !strings.Contains(doc, "[x] Build game") || !strings.Contains(doc, "[ ] Finish game") {
+					t.Fatal(outcome, msg, doc)
+				}
+				block = false
+				fresh := prototypeSession{dir: dir, brief: "build a game", team: session.team, call: session.call, note: session.note, check: session.check}
+				msg, outcome = fresh.workPlan(context.Background(), root, 1, publish)
+			}
+			if outcome != "complete" || plans != 1 || workerCalls != 1 || !strings.Contains(doc, "[x] Finish game") || !strings.Contains(doc, "#finish") {
+				t.Fatal(msg, plans, workerCalls, doc)
+			}
+			got, err := os.ReadFile(filepath.Join(root, "docs", "coordinator", "session.md"))
+			if err != nil || string(got) != doc {
+				t.Fatal("missing durable report", err)
+			}
+		})
+	}
+}
+
+func TestCoordinatorBoundsProviderCallsByRemainingBudget(t *testing.T) {
+	limit := 10000
+	req := provider.ChatRequest{Model: "small", MaxTokens: &limit}
+	p := coordinatorProvider{tracker: budget.NewTracker(&budget.Budget{MaxTokens: 500}), defaultOutput: 10000}
+	out, err := p.bounded(req)
+	if err != nil || out.MaxTokens == nil || *out.MaxTokens >= 500 || *out.MaxTokens <= 0 {
+		t.Fatalf("bounded output: %+v %v", out, err)
+	}
+	p.tracker.Spend.AddTokens(499)
+	if _, err := p.bounded(req); !errors.Is(err, agent.ErrBudgetExceeded) {
+		t.Fatal(err)
 	}
 }

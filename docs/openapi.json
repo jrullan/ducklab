@@ -4060,6 +4060,12 @@
           "observe": {
             "type": "string"
           },
+          "setup": {
+            "items": {
+              "$ref": "#/components/schemas/ServicePrototypeInput"
+            },
+            "type": "array"
+          },
           "target": {
             "type": "string"
           }
@@ -4067,6 +4073,20 @@
         "required": [
           "expected",
           "observe",
+          "target"
+        ],
+        "type": "object"
+      },
+      "ServicePrototypeInput": {
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          }
+        },
+        "required": [
           "target"
         ],
         "type": "object"

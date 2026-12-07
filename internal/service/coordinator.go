@@ -23,11 +23,17 @@ import (
 	"github.com/jrullan/ducklab/internal/xplat"
 )
 
+type PrototypeInput struct {
+	Target string `json:"target"`
+	Key    string `json:"key,omitempty"`
+}
+
 type PrototypeCheck struct {
-	Target   string `json:"target"`
-	Key      string `json:"key,omitempty"`
-	Observe  string `json:"observe"`
-	Expected string `json:"expected"`
+	Setup    []PrototypeInput `json:"setup,omitempty"`
+	Target   string           `json:"target"`
+	Key      string           `json:"key,omitempty"`
+	Observe  string           `json:"observe"`
+	Expected string           `json:"expected"`
 }
 
 type Prototype struct {
@@ -45,6 +51,10 @@ type prototypeDecision struct {
 func coordinatorInterrupted(r *runlog.Run) bool {
 	if r.Stage != "chat" || r.Origin != "coordinator" || r.Accepted {
 		return false
+	}
+	if r.Status == "paused" && r.PendingKind == "chat" {
+		state := r.PendingData["coordinator_status"]
+		return state == nil || state == "blocked"
 	}
 	return (r.Status == "failed" && r.Verdict == "ABORTED") ||
 		(r.Status == "paused" && (r.PendingKind == "engine_restart" || r.PendingKind == "engine_shutdown"))
@@ -169,6 +179,9 @@ func (s *Service) RunPrototype(id string) (Prototype, error) {
 // Only the browser verifier can advance the checkpoint. Model replies and
 // failed revisions remain in the run record without replacing a playable build.
 type prototypeSession struct {
+	startChecks  *int
+	delivered    bool
+	question     bool
 	call         func(context.Context, config.Role, string, string) (string, error)
 	check        func(context.Context, Prototype) error
 	browserReady func(context.Context) error
@@ -189,18 +202,19 @@ func unfence(text string) string {
 	return text
 }
 
-func (p prototypeSession) iterate(ctx context.Context) string {
+func (p *prototypeSession) iterate(ctx context.Context) string {
+	p.delivered, p.question = false, false
 	best, err := loadPrototype(p.dir)
 	if err != nil {
 		return "Could not read the saved prototype: " + err.Error()
 	}
 	const policy = `Direct this iteration of a standalone browser prototype. Honor the original brief, project preferences and latest feedback. Decide the smallest playable slice, delegate implementation, and reassign or simplify on failure. Deliver as soon as there is evidence for this iteration. Return one JSON object:
 {"action":"build","worker":"<exact roster ID>","instruction":"what to implement and why","check":{"target":"CSS selector to click or focus","key":"optional Playwright key to press instead of clicking","observe":"CSS selector for a visible status","expected":"text that must appear only after the interaction"}}
-Delegate builds to a verified implementer. Implement personally only when all other workers are unavailable. Choose a check for a meaningful behavior. Another action is {"action":"deliver","instruction":"controls, what works, remaining scope"}. Deliver requires a newly verified build. Use {"action":"ask","instruction":"one necessary owner decision"} only for a genuinely blocking preference. You have at most four decisions this iteration.`
+Delegate builds to a verified implementer. Implement personally only when all other workers are unavailable. Choose a check for a meaningful behavior through ordinary player controls. For a sequence include "setup":[{"target":"CSS selector","key":"optional key"}] before the final interaction. Avoid test-only controls, self-reported success and shortcuts invented to pass a check. Use action "verify" to exercise a new behavior on the existing build without regenerating HTML. Another action is {"action":"deliver","instruction":"controls, what works, remaining scope"}. Deliver requires a newly verified build. Use {"action":"ask","instruction":"one necessary owner decision"} only for a genuinely blocking preference. Report delivery as soon as the current milestone meets acceptance. Four decisions without verified progress will stop this attempt.`
 
 	history := ""
 	draft := ""
-	verified := false
+	verified := p.startChecks != nil && len(best.Checks) > *p.startChecks
 	for round := 1; round <= 4; round++ {
 		if ctx.Err() != nil {
 			return "Iteration stopped: " + ctx.Err().Error()
@@ -222,13 +236,15 @@ Delegate builds to a verified implementer. Implement personally only when all ot
 		switch decision.Action {
 		case "deliver":
 			if verified {
+				p.delivered = true
 				return decision.Instruction
 			}
 			history += "\nThere is no newly verified revision to deliver."
 			continue
 		case "ask":
+			p.question = true
 			return decision.Instruction
-		case "build":
+		case "build", "verify":
 		default:
 			history += "\nUnknown action."
 			continue
@@ -236,7 +252,7 @@ Delegate builds to a verified implementer. Implement personally only when all ot
 		if !teamHas(p.team, decision.Worker) && len(workers) > 0 && workers[0] != p.team["coordinator"] {
 			decision.Worker = workers[0]
 		}
-		if !teamHas(p.team, decision.Worker) || !decision.Check.valid() {
+		if (decision.Action == "build" && !teamHas(p.team, decision.Worker)) || !decision.Check.valid() {
 			history += "\nSelect a seated worker and supply a target, observable and expected change."
 			continue
 		}
@@ -252,8 +268,12 @@ Delegate builds to a verified implementer. Implement personally only when all ot
 		if draft != "" {
 			instruction += "\nLatest failed candidate (repair it or start from the verified build):\n" + draft + "\nVerification history:\n" + history
 		}
-		html, worker, err := p.implement(ctx, decision.Worker, instruction)
-		decision.Worker = worker
+		html := best.HTML
+		if decision.Action == "build" {
+			html, decision.Worker, err = p.implement(ctx, decision.Worker, instruction)
+		} else {
+			decision.Worker = p.team["coordinator"]
+		}
 		var candidate Prototype
 		if err == nil {
 			candidate = Prototype{HTML: unfence(html), Checks: append([]PrototypeCheck(nil), best.Checks...)}
@@ -262,7 +282,7 @@ Delegate builds to a verified implementer. Implement personally only when all ot
 			}
 		}
 		if err == nil {
-			if !slices.Contains(candidate.Checks, decision.Check) {
+			if !slices.ContainsFunc(candidate.Checks, decision.Check.equal) {
 				candidate.Checks = append(candidate.Checks, decision.Check)
 			}
 			draft = candidate.HTML
@@ -288,15 +308,21 @@ Delegate builds to a verified implementer. Implement personally only when all ot
 		if err != nil {
 			return "Could not save the verified revision: " + err.Error()
 		}
+		addedCheck := len(candidate.Checks) > len(best.Checks)
 		best = candidate
 		draft = ""
-		verified = true
+		if p.startChecks == nil || addedCheck {
+			verified = true
+		}
+		if p.startChecks != nil && addedCheck {
+			round = 0
+		}
 		msg := fmt.Sprintf("Browser verified %d interaction(s); checkpoint saved. Latest assignment: %s", len(candidate.Checks), decision.Instruction)
 		history += "\n" + msg
 		p.note(msg)
 	}
 	if verified {
-		return "A browser-verified prototype is ready for feedback. The iteration reached its decision limit."
+		return "The last verified prototype is saved. Four decisions did not establish further progress on this milestone."
 	}
 	return "The iteration ended without a new verified prototype. " + strings.TrimSpace(history)
 }
@@ -333,7 +359,16 @@ func workerUnavailable(err error) bool {
 	return errors.Is(err, provider.ErrAuth) || errors.Is(err, provider.ErrProviderUnavailable) || errors.Is(err, provider.ErrChatUnavailable) || errors.Is(err, provider.ErrRateLimit) || errors.Is(err, context.DeadlineExceeded)
 }
 
+func (c PrototypeCheck) equal(other PrototypeCheck) bool {
+	return c.Target == other.Target && c.Key == other.Key && c.Observe == other.Observe && c.Expected == other.Expected && slices.Equal(c.Setup, other.Setup)
+}
+
 func (c PrototypeCheck) valid() bool {
+	for _, step := range c.Setup {
+		if strings.TrimSpace(step.Target) == "" {
+			return false
+		}
+	}
 	return strings.TrimSpace(c.Target) != "" && strings.TrimSpace(c.Observe) != "" && strings.TrimSpace(c.Expected) != ""
 }
 
@@ -353,11 +388,12 @@ func (s *Service) coordinatePrototype(parent context.Context, rs *runState, cfg 
 	if cfg.Budget.MaxWallclockS > 0 {
 		seconds = cfg.Budget.MaxWallclockS
 	}
-	if seconds <= 0 || seconds > 3600 {
-		seconds = 3600
+	ctx := parent
+	if seconds > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(parent, time.Duration(seconds)*time.Second)
+		defer cancel()
 	}
-	ctx, cancel := context.WithTimeout(parent, time.Duration(seconds)*time.Second)
-	defer cancel()
 	cache := &loopCache{svc: s, tracker: tracker, writer: s.llmWriter(rs, tracker), loops: map[config.DucklingID]*agent.Loop{}}
 	events, err := runlog.ReadEvents(rs.runDir)
 	if err != nil {
@@ -371,12 +407,15 @@ func (s *Service) coordinatePrototype(parent context.Context, rs *runState, cfg 
 		return
 	}
 	fmt.Fprintf(&brief, "Project preferences: %s\n%s\n", mem.Description, mem.Conventions)
+	ownerSeq := 0
 	for _, e := range events {
-		if e.Type == "message" && (e.Data["role"] == "human" || e.Data["role"] == "coordinator") {
+		if e.Type == "message" && e.Data["role"] == "human" {
+			ownerSeq = e.Seq
 			fmt.Fprintf(&brief, "%v: %v\n", e.Data["role"], e.Data["content"])
 		} else if e.Type == "checkpoint" && e.Data["reason"] == "resume" {
 			brief.WriteString("Continue the interrupted work from the last verified prototype.\n")
 			if note, ok := e.Data["note"].(string); ok {
+				ownerSeq = e.Seq
 				fmt.Fprintf(&brief, "Resume instruction: %s\n", note)
 			}
 		}
@@ -393,6 +432,10 @@ func (s *Service) coordinatePrototype(parent context.Context, rs *runState, cfg 
 		loop, err := cache.get(ctx, config.DucklingID(id))
 		if err != nil {
 			return "", err
+		}
+		if _, bounded := loop.Provider.(coordinatorProvider); !bounded {
+			d := loop.Duckling
+			loop.Provider = coordinatorProvider{Provider: loop.Provider, tracker: tracker, inputPrice: d.Cost.InputPerMTok, outputPrice: d.Cost.OutputPerMTok, defaultOutput: d.Caps.ContextTokens}
 		}
 		pid := string(loop.Duckling.Provider)
 		if err := s.queue.acquireProvider(ctx, s, pid, run.ID); err != nil {
@@ -415,7 +458,7 @@ func (s *Service) coordinatePrototype(parent context.Context, rs *runState, cfg 
 		}
 		return out.Text, nil
 	}
-	result := ""
+	result, outcome := "", "blocked"
 	seats, err := s.prototypeTeam(run.ProjectID)
 	if err == nil {
 		s.cfgMu.RLock()
@@ -455,17 +498,24 @@ func (s *Service) coordinatePrototype(parent context.Context, rs *runState, cfg 
 			dir: rs.runDir, brief: brief.String(), team: seats, call: call, note: note, check: verifyPrototype, setTeam: setTeam,
 			browserReady: func(ctx context.Context) error { return verifyPrototype(ctx, Prototype{}) },
 		}
-		result = session.iterate(ctx)
+		result, outcome = session.workPlan(ctx, rs.projectPath, ownerSeq, func(path, doc string) {
+			rs.writer.AppendEvent("message", map[string]interface{}{"role": "coordinator", "duckling": seats["coordinator"], "plan_path": path, "content": doc, "round": round})
+		})
 	}
 	rs.wmu.Lock()
 	defer rs.wmu.Unlock()
 	if parent.Err() != nil || rs.run.Status != "running" {
 		return
 	}
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		result = fmt.Sprintf("Work paused at the configured active time limit (%ds). The implementation plan and verified prototype are saved.", seconds)
+		outcome = "blocked"
+	}
 	note(result)
 	setRunStatus(rs.run, "paused", time.Now())
 	rs.run.PendingKind = "chat"
 	rs.run.PendingSince = time.Now().UTC().Format(time.RFC3339)
+	rs.run.PendingData = map[string]interface{}{"coordinator_status": outcome}
 	rs.writer.AppendEvent("human_needed", map[string]interface{}{"kind": "chat"})
 	rs.writer.WriteState()
 }

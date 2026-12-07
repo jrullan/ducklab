@@ -1336,7 +1336,8 @@ export function RunView({ runId, client }: { runId: string; client: EngineClient
   };
   const coordinated = run.stage === "chat" && !!run.roster?.coordinator;
   if (coordinated && coordinatorRecord !== run.id) {
-    const latest = events.filter(e => e.type === "message" && e.data?.role === "coordinator").at(-1);
+    const plan = events.filter(e => e.type === "message" && e.data?.plan_path).at(-1);
+    const latest = events.filter(e => e.type === "message" && e.data?.role === "coordinator" && !e.data?.plan_path).at(-1);
     return <main className="mx-auto max-w-5xl space-y-3 p-4" data-testid="coordinator-session">
       <header className="flex items-center justify-between">
         <div><h2 className="text-lg font-medium">Project coordinator</h2>
@@ -1358,6 +1359,11 @@ export function RunView({ runId, client }: { runId: string; client: EngineClient
         }
       }}>{resumingCoordinator ? "Resuming…" : "Resume coordinator"}</button>}
       {actionError && <p role="alert" className="text-sm text-critical">{actionError}</p>}
+      {plan && <details className="rounded border border-hairline p-3">
+        <summary className="cursor-pointer text-sm font-medium">Project implementation plan</summary>
+        <p className="mt-2 text-xs text-ink-muted">{String(plan.data?.plan_path)}</p>
+        <pre className="mt-2 whitespace-pre-wrap text-sm">{String(plan.data?.content ?? "")}</pre>
+      </details>}
       <CoordinatorPreview client={client} run={run} />
       {latest && <p className="whitespace-pre-wrap text-sm">{String(latest.data?.content ?? "")}</p>}
       {run.failure && <p role="alert" className="text-sm text-critical">{run.failure}</p>}

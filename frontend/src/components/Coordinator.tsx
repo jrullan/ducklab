@@ -16,7 +16,11 @@ export function coordinatorStatus(run: Run, events: readonly DucklabEvent[] = []
     case "queued": return "Queued";
     case "failed": return run.verdict === "ABORTED" ? "Stopped" : "Failed";
     case "done": return "Finished";
-    case "paused": return run.pending_kind === "chat" ? "Waiting for your feedback" : "Paused";
+    case "paused":
+      if (run.pending_data?.coordinator_status === "complete") return "Planned milestones complete";
+      if (run.pending_data?.coordinator_status === "blocked") return "Work blocked";
+      if (run.pending_data?.coordinator_status === "question") return "A decision is needed";
+      return run.pending_kind === "chat" ? "Waiting for your feedback" : "Paused";
   }
   // Bound the turn to this round. A reopened conversation may have many
   // completed assignments from before the latest feedback.
