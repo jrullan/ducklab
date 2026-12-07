@@ -38,4 +38,10 @@ it("opens the selected project's working coordinator and follows feedback throug
   expect(status()).toBe("backup is implementing");
   store.applyEvent({run_id: "dd", type: "human_needed", data: {kind: "chat"}});
   expect(status()).toBe("Waiting for your feedback");
+  store.applyEvent({run_id: "dd", type: "run_end", data: {verdict: "ABORTED"}});
+  expect(status()).toBe("Stopped");
+  expect(useRuns.getState().runs.dd?.next).toEqual(["resume"]);
+  store.applyEvent({run_id: "dd", type: "checkpoint", data: {reason: "resume"}});
+  expect(status()).toBe("Checking the flock");
+  expect(useRuns.getState().runs.dd?.verdict).toBe("");
 });

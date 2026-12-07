@@ -4291,6 +4291,9 @@ func (s *Service) RunResumeDecided(ctx context.Context, id, note, reason, actor 
 		return nil, err
 	}
 	current := rs.snapshotRun()
+	if current.Stage == "chat" && current.Origin == "coordinator" {
+		return s.resumeCoordinator(rs, note, reason, actor)
+	}
 	if current.Status != "paused" {
 		return nil, fmt.Errorf("run %q is not paused (status: %s)", id, current.Status)
 	}
@@ -4779,7 +4782,12 @@ func (s *Service) RunAbortAs(ctx context.Context, id, reason, actor string) (err
 	// Queued runs have no goroutine (and thus no done close) until promoted.
 	// A triage too: its worker writes the gate when its loop ends, and an
 	// abort that returned first was overwritten by it (B-522).
-	if !wasQueued && done != nil && (current.Stage == "build" || current.Stage == "test" || current.Stage == "triage") {
+	waitCoordinator := current.Stage == "chat" && current.Origin == "coordinator"
+	if waitCoordinator && s.queue.remove(rs) {
+		// The turn never started. There is no worker to signal completion.
+		close(done)
+	}
+	if done != nil && (waitCoordinator || (!wasQueued && (current.Stage == "build" || current.Stage == "test" || current.Stage == "triage"))) {
 		select {
 		case <-done:
 		case <-ctx.Done():

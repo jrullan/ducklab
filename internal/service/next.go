@@ -41,6 +41,9 @@ func runNext(r *runlog.Run) []string {
 		}
 		return nil
 	}
+	if r.Status == "failed" && coordinatorInterrupted(r) {
+		return []string{"resume"}
+	}
 	switch r.Status {
 	case "running", "queued":
 		return []string{"abort"}

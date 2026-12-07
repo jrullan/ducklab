@@ -371,13 +371,13 @@ export const useRuns = create<RunsState>((set, get) => ({
           // already working again.
           const { pending_kind: _pendingKind, pending_since: _pendingSince, pending_data: _pendingData, next: _next, ...resumed } = run;
           runs = { ...runs, [runId]: { ...resumed, status: "running" } };
-        } else if (e.type === "checkpoint" && String((e.data as { reason?: string })?.reason ?? "") === "resume" && run.status === "paused") {
+        } else if (e.type === "checkpoint" && String((e.data as { reason?: string })?.reason ?? "") === "resume" && (run.status === "paused" || (run.roster?.coordinator && run.verdict === "ABORTED"))) {
           // Resume's own checkpoint. The engine clears the record it holds;
           // without this branch the store's copy stayed paused with
           // next=[resume, abort], and the "Waiting for your decision" card —
           // and Now's inbox count — outlived the click that answered them.
           const { pending_kind: _pk, pending_since: _ps, pending_data: _pd, next: _n, failure: _f, ...resumed } = run;
-          runs = { ...runs, [runId]: { ...resumed, status: "running" } };
+          runs = { ...runs, [runId]: { ...resumed, status: "running", ...(run.roster?.coordinator ? { verdict: "", ended_at: undefined, resolution: undefined } : {}) } };
         } else if (APPROVAL_EVENTS.has(e.type) && isApprovalRequest(e.data?.request)) {
           // B-530: every approval event carries the whole request as it now
           // stands, so the run's list — and Now's — follows without a
@@ -410,7 +410,8 @@ export const useRuns = create<RunsState>((set, get) => ({
           // event is also authoritative about there being no decision left:
           // retaining the paused record's offers kept the gate card visible
           // after Accept had already completed the run.
-          const status = run.status === "failed" ? "failed" : "done";
+          const stoppedCoordinator = !!run.roster?.coordinator && e.data?.verdict === "ABORTED";
+          const status = run.status === "failed" || stoppedCoordinator ? "failed" : "done";
           const {
             pending_kind: _pendingKind,
             pending_since: _pendingSince,
@@ -418,7 +419,7 @@ export const useRuns = create<RunsState>((set, get) => ({
             next: _next,
             ...finished
           } = run;
-          runs = { ...runs, [runId]: { ...finished, status, verdict: String(e.data?.verdict ?? run.verdict), next: [] } };
+          runs = { ...runs, [runId]: { ...finished, status, verdict: String(e.data?.verdict ?? run.verdict), next: stoppedCoordinator ? ["resume"] : [] } };
         }
       }
 

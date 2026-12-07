@@ -14,7 +14,7 @@ export function projectCoordinator(runs: Record<string, Run>, projectId: string)
 export function coordinatorStatus(run: Run, events: readonly DucklabEvent[] = []) {
   switch (run.status) {
     case "queued": return "Queued";
-    case "failed": return "Failed";
+    case "failed": return run.verdict === "ABORTED" ? "Stopped" : "Failed";
     case "done": return "Finished";
     case "paused": return run.pending_kind === "chat" ? "Waiting for your feedback" : "Paused";
   }
@@ -24,6 +24,7 @@ export function coordinatorStatus(run: Run, events: readonly DucklabEvent[] = []
     const event = events[i]!;
     if (event.type === "message" && event.data?.role === "coordinator" &&
       (event.data.content === "Checking the prototype browser" || event.data.content === "Verifying the prototype in Chromium")) return event.data.content;
+    if (event.type === "checkpoint" && event.data?.reason === "resume") return "Checking the flock";
     if (event.type === "turn_end" || event.type === "human_needed") break;
     if (event.type === "turn_start") {
       const model = String(event.data?.duckling || run.roster?.coordinator || "");

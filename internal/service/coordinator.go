@@ -42,6 +42,68 @@ type prototypeDecision struct {
 	Check       PrototypeCheck `json:"check"`
 }
 
+func coordinatorInterrupted(r *runlog.Run) bool {
+	if r.Stage != "chat" || r.Origin != "coordinator" || r.Accepted {
+		return false
+	}
+	return (r.Status == "failed" && r.Verdict == "ABORTED") ||
+		(r.Status == "paused" && (r.PendingKind == "engine_restart" || r.PendingKind == "engine_shutdown"))
+}
+
+// A stopped prototype still owns its verified artifact and conversation. Re-enter
+// the ordinary coordinator turn so it probes the current fleet before delegating.
+func (s *Service) resumeCoordinator(rs *runState, note, reason, actor string) (_ *runlog.Run, err error) {
+	unlock, err := lockDecisionUnlessAccepting(rs, "resume")
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	current := rs.snapshotRun()
+	if !coordinatorInterrupted(current) {
+		return nil, fmt.Errorf("coordinator %q cannot resume from %s (%s)", current.ID, current.Status, current.PendingKind)
+	}
+	entry, err := s.entryFor(rs)
+	if err != nil {
+		return nil, err
+	}
+	w, err := s.ensureWriter(rs)
+	if err != nil {
+		return nil, err
+	}
+	closeDecision, err := appendDecision(w, "resume", actor, reason)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { closeDecision(err) }()
+
+	rs.wmu.Lock()
+	before := *rs.run
+	setRunStatus(rs.run, "running", time.Now())
+	clearPending(rs.run)
+	rs.run.Failure = ""
+	rs.run.Resolution = ""
+	rs.run.Verdict = ""
+	rs.run.EndedAt = ""
+	rs.run.QueuedReason = ""
+	if err = w.WriteState(); err == nil {
+		err = w.AppendEvent("checkpoint", resumeCheckpointData(current, entry.Path, note, actor))
+	}
+	if err != nil {
+		*rs.run = before
+		err = errors.Join(err, w.WriteState())
+		rs.wmu.Unlock()
+		return nil, err
+	}
+	runCtx, cancel := context.WithCancel(context.Background())
+	rs.cancel, rs.done = cancel, make(chan struct{})
+	rs.aborting.Store(false)
+	rs.wmu.Unlock()
+	s.queue.submit(s, &queued{rs: rs, ctx: runCtx, parallel: true, exec: func(c context.Context) {
+		s.executeChatTurn(c, rs, entry.Path, "coordinator", "", current.Roster["coordinator"], nil)
+	}})
+	return rs.snapshotRun(), nil
+}
+
 func (s *Service) prototypeTeam(project string) (map[string]string, error) {
 	cfg, err := s.projectConfig(project)
 	if err != nil {
@@ -312,6 +374,11 @@ func (s *Service) coordinatePrototype(parent context.Context, rs *runState, cfg 
 	for _, e := range events {
 		if e.Type == "message" && (e.Data["role"] == "human" || e.Data["role"] == "coordinator") {
 			fmt.Fprintf(&brief, "%v: %v\n", e.Data["role"], e.Data["content"])
+		} else if e.Type == "checkpoint" && e.Data["reason"] == "resume" {
+			brief.WriteString("Continue the interrupted work from the last verified prototype.\n")
+			if note, ok := e.Data["note"].(string); ok {
+				fmt.Fprintf(&brief, "Resume instruction: %s\n", note)
+			}
 		}
 	}
 	round := chatTurnCount(rs)

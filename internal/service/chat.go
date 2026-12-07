@@ -231,6 +231,12 @@ func (s *Service) ChatStart(ctx context.Context, projectID string, req ChatStart
 		projectPath: entry.Path, cancel: cancel, done: make(chan struct{}),
 		tracker: budget.NewTracker(&limits),
 	}
+	// Abort must find either a queued turn it can withdraw or a worker it can
+	// wait for. Keep the initial submission inside that decision boundary.
+	if team != nil {
+		rs.decisionMu.Lock()
+		defer rs.decisionMu.Unlock()
+	}
 	s.attachWriter(rs, writer)
 	s.runsMu.Lock()
 	s.runs[run.ID] = rs
@@ -306,6 +312,13 @@ func (s *Service) ChatSendWith(ctx context.Context, runID, message string, opts 
 	rs, current, err := s.chatRun(runID)
 	if err != nil {
 		return nil, err
+	}
+	if current.Origin == "coordinator" {
+		unlock, err := lockDecisionUnlessAccepting(rs, "reply")
+		if err != nil {
+			return nil, err
+		}
+		defer unlock()
 	}
 	if err := chatAtRest(current); err != nil {
 		return nil, err

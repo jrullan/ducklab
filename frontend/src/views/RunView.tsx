@@ -300,6 +300,7 @@ export function RunView({ runId, client }: { runId: string; client: EngineClient
   // was ASKED must be reachable from anywhere in a long transcript without
   // scrolling back, and must not spend the viewport on itself when it is not
   // being read.
+  const [resumingCoordinator, setResumingCoordinator] = useState(false);
   const [coordinatorRecord, setCoordinatorRecord] = useState("");
   const [taskOpen, setTaskOpen] = useState(false);
   const tabPanelRef = useRef<HTMLDivElement | null>(null);
@@ -1345,6 +1346,18 @@ export function RunView({ runId, client }: { runId: string; client: EngineClient
         </div>
         <button type="button" onClick={() => setCoordinatorRecord(run.id)} className="text-sm underline">Run details</button>
       </header>
+      {run.next?.includes("resume") && <button type="button" disabled={resumingCoordinator} className="rounded border border-hairline px-3 py-1 text-sm" onClick={async () => {
+        setResumingCoordinator(true);
+        setActionError(null);
+        try {
+          useRuns.getState().setRun(await client.runResume(run.id));
+        } catch (e) {
+          setActionError(e instanceof Error ? e.message : String(e));
+        } finally {
+          setResumingCoordinator(false);
+        }
+      }}>{resumingCoordinator ? "Resuming…" : "Resume coordinator"}</button>}
+      {actionError && <p role="alert" className="text-sm text-critical">{actionError}</p>}
       <CoordinatorPreview client={client} run={run} />
       {latest && <p className="whitespace-pre-wrap text-sm">{String(latest.data?.content ?? "")}</p>}
       {run.failure && <p role="alert" className="text-sm text-critical">{run.failure}</p>}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -178,6 +179,84 @@ func TestProjectStartCoordinatorKeepsBriefAndFeedbackOnSameRun(t *testing.T) {
 	if !found {
 		t.Fatal("feedback and brief did not reach the same coordinator")
 	}
+}
+
+func TestCoordinatorResumesAbortedRecordWithEditedTeam(t *testing.T) {
+	ctx := context.Background()
+	s := serviceWithDucklings(t, "lead", "local")
+	s.cfg.Defaults.RolePins = map[string][]string{"coordinator": {"lead"}, "implementer": {"local"}}
+	fake := s.providers["fake"].(*provider.Fake)
+	fake.ScriptFunc = func(req provider.ChatRequest, _ int) *provider.ChatResponse {
+		return &provider.ChatResponse{Choices: []provider.Choice{{FinishReason: provider.FinishStop, Message: provider.Message{Role: "assistant", Content: decisionJSON("ask", "", "Which control scheme?")}}}}
+	}
+	res, err := s.ProjectStart(ctx, ProjectStartRequest{Path: t.TempDir(), Name: "Pilot", Brief: "Save the castle", Coordinate: true, GitName: "Pilot", GitEmail: "pilot@example.com"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rs := s.runs[res.RunID]
+	<-rs.done
+	checkpoint, _ := json.Marshal(Prototype{HTML: demoPage, Checks: []PrototypeCheck{playCheck}})
+	if err := os.WriteFile(filepath.Join(rs.runDir, "prototype.json"), checkpoint, 0644); err != nil {
+		t.Fatal(err)
+	}
+	// Keep the next round in flight while the user changes the ducklings.
+	s.queue.mu.Lock()
+	capacity, _ := s.queue.providerCap("fake")
+	s.queue.mu.Unlock()
+	for range capacity {
+		if err := s.queue.acquireProvider(ctx, s, "fake", "busy"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.ChatSend(ctx, res.RunID, "Improve movement"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RunAbort(ctx, res.RunID); err != nil {
+		t.Fatal(err)
+	}
+	for range capacity {
+		s.queue.releaseProvider("fake", "busy")
+	}
+	before := rs.snapshotRun()
+	if next := runNext(before); !slices.Equal(next, []string{"resume"}) {
+		t.Fatalf("aborted coordinator offers %v", next)
+	}
+
+	// The desktop restarts its engine to pick up a new build. Rehydrate the
+	// existing aborted record, just as we must do for sessions from older versions.
+	rs.writer.Close()
+	delete(s.runs, res.RunID)
+	if err := s.RecoverRuns(ctx); err != nil {
+		t.Fatal(err)
+	}
+	rs = s.runs[res.RunID]
+	fake.ScriptFunc = func(req provider.ChatRequest, _ int) *provider.ChatResponse {
+		if req.Model == "m-local" {
+			return &provider.ChatResponse{}
+		}
+		return &provider.ChatResponse{Choices: []provider.Choice{{FinishReason: provider.FinishStop, Message: provider.Message{Role: "assistant", Content: decisionJSON("ask", "", "What next?")}}}}
+	}
+	after, err := s.RunResumeDecided(ctx, res.RunID, "Use arrows", "", "mcp:test")
+	if err != nil || after.ID != res.RunID {
+		t.Fatalf("resume: %+v %v", after, err)
+	}
+	<-rs.done
+	after = rs.snapshotRun()
+	if after.PendingKind != "chat" || after.Roster["implementer"] != "lead" || after.Verdict != "" || after.Failure != "" || after.EndedAt != "" || after.Resolution != "" || after.Budget.Tokens < before.Budget.Tokens {
+		t.Fatalf("resumed state: %+v", after)
+	}
+	p, err := s.RunPrototype(after.ID)
+	if err != nil || p.HTML != demoPage || !slices.Equal(p.Checks, []PrototypeCheck{playCheck}) {
+		t.Fatalf("lost checkpoint: %+v %v", p, err)
+	}
+	for _, req := range fake.Requests() {
+		for _, msg := range req.Messages {
+			if strings.Contains(msg.Content, "Save the castle") && strings.Contains(msg.Content, "Improve movement") && strings.Contains(msg.Content, "Use arrows") && strings.Contains(msg.Content, playCheck.Expected) {
+				return
+			}
+		}
+	}
+	t.Fatal("resume lost brief, instruction or verified interaction")
 }
 
 func TestCoordinatorLiveBrowser(t *testing.T) {
